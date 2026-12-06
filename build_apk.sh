@@ -8,6 +8,26 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
 export PATH="$ANDROID_HOME/platform-tools:$PATH"
 
+# 自動偵測 Java Runtime（優先使用 Android Studio 內建 JBR，其次 Homebrew / 系統 JDK）
+if [[ -z "${JAVA_HOME:-}" ]]; then
+  for candidate in \
+    "/Applications/Android Studio.app/Contents/jbr/Contents/Home" \
+    "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" \
+    "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" \
+    "/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home" \
+    "/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home" \
+    "/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home"
+  do
+    if [[ -x "$candidate/bin/java" ]]; then
+      export JAVA_HOME="$candidate"
+      break
+    fi
+  done
+fi
+if [[ -n "${JAVA_HOME:-}" ]]; then
+  export PATH="$JAVA_HOME/bin:$PATH"
+fi
+
 echo "🔄 [1/3] 同步 docs/ 靜態資源到 Capacitor Android 專案..."
 npx cap sync android
 
