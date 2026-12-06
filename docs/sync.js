@@ -262,12 +262,18 @@ export class CloudSyncManager {
 
     try {
       const normalized = normalizeState(state);
+      const activeBranches = (normalized.routePlanner?.branches || []).filter((b) => !b.deleted);
       await this.firestoreMod.setDoc(
         this.docRef,
         {
           schemaVersion: normalized.schemaVersion,
           updatedAt: nowIso(),
           roomLabel: this.config.roomId,
+          routePlannerState: {
+            appliedLabel: normalized.routePlanner?.appliedLabel || '',
+            appliedAt: normalized.routePlanner?.appliedAt || '',
+            selectedPlans: Object.fromEntries(activeBranches.map((b) => [b.id, b.selectedPlan || 'A']))
+          },
           payload: JSON.stringify(normalized)
         },
         { merge: true }

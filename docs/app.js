@@ -12,6 +12,7 @@ import {
   MAP_CATEGORIES,
   PACKING_CATEGORIES,
   RESTAURANT_TAGS,
+  applyRoutePlannerToItinerary,
   computeSmartPackingSuggestions,
   createDemoState,
   createEmptyState,
@@ -35,14 +36,18 @@ import {
    ========================================================================== */
 let state = loadLocalState();
 
+const VALID_TABS = ['home', 'itinerary', 'planner', 'map', 'hub'];
+const HUB_SUB_TABS = ['flight-hotel', 'food-shop', 'prepare'];
+
 const ui = {
-  activeTab: 'itinerary',
+  activeTab: 'home',
+  activeHubSub: 'flight-hotel',
   selectedDay: 1,
   selectedWeatherSpot: 'kawaguchiko',
   weatherData: null,
   weatherLoading: false,
   weatherError: null,
-  carRentalExpanded: true,
+  carRentalExpanded: false,
 
   // Map state
   mapCategory: 'all',
@@ -51,6 +56,8 @@ const ui = {
   selectedPinId: null,
   leafletMap: null,
   leafletMarkers: new Map(),
+  mapResizeObserver: null,
+  mapResizeTimer: null,
 
   // Food & Shop state
   activeRestTag: 'all',
@@ -250,33 +257,80 @@ function updateSyncPillUI({ status, detail }) {
 function updateSmartPackingBadge() {
   const weatherSummary = ui.weatherData?.advice || null;
   const suggestions = computeSmartPackingSuggestions(state, weatherSummary);
-  const badge = document.getElementById('smartSuggestBadge');
-  if (!badge) return;
-  if (suggestions.length > 0) {
-    badge.textContent = String(suggestions.length);
-    badge.classList.remove('hidden');
-  } else {
-    badge.classList.add('hidden');
+  for (const id of ['smartSuggestBadge', 'smartSubtabBadge']) {
+    const badge = document.getElementById(id);
+    if (!badge) continue;
+    if (suggestions.length > 0) {
+      badge.textContent = String(suggestions.length);
+      badge.classList.remove('hidden');
+    } else {
+      badge.classList.add('hidden');
+    }
   }
 }
 
-function switchTab(tabName) {
-  ui.activeTab = tabName;
+function switchHubSub(subName) {
+  const target = HUB_SUB_TABS.includes(subName) ? subName : 'flight-hotel';
+  ui.activeHubSub = target;
+  document.querySelectorAll('.hub-subtab-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.hubSub === target);
+  });
+  document.querySelectorAll('.hub-subpanel').forEach((panel) => {
+    panel.classList.toggle('active', panel.dataset.hubPanel === target);
+  });
+}
+
+function scheduleMapInvalidate(fitBounds = false, delayMs = 150) {
+  if (ui.mapResizeTimer) clearTimeout(ui.mapResizeTimer);
+  ui.mapResizeTimer = setTimeout(() => {
+    if (ui.leafletMap && ui.activeTab === 'map') {
+      ui.leafletMap.invalidateSize({ animate: false });
+      if (fitBounds) syncMapMarkers(true);
+    }
+  }, delayMs);
+}
+
+function switchTab(tabName, options = {}) {
+  let targetTab = tabName;
+  let targetHubSub = options.hubSub || null;
+
+  // 舊分頁名稱相容導向至「管家」子分頁，避免出現無效空白頁
+  if (HUB_SUB_TABS.includes(targetTab)) {
+    targetHubSub = targetTab;
+    targetTab = 'hub';
+  }
+  if (!VALID_TABS.includes(targetTab)) {
+    targetTab = 'home';
+  }
+
+  ui.activeTab = targetTab;
   document.querySelectorAll('.tab-panel').forEach((panel) => {
-    panel.classList.toggle('active', panel.dataset.tab === tabName);
+    panel.classList.toggle('active', panel.dataset.tab === targetTab);
   });
   document.querySelectorAll('.nav-item').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.tab === tabName);
+    btn.classList.toggle('active', btn.dataset.tab === targetTab);
   });
 
-  if (tabName === 'map') {
+  if (targetTab === 'hub' && targetHubSub) {
+    switchHubSub(targetHubSub);
+  }
+
+  if (options.scrollTop !== false) {
+    window.scrollTo(0, 0);
+  }
+
+  if (targetTab === 'map') {
     ensureLeafletMap();
-    setTimeout(() => {
-      if (ui.leafletMap) {
-        ui.leafletMap.invalidateSize();
-        syncMapMarkers(true);
-      }
-    }, 120);
+    scheduleMapInvalidate(true, 150);
+  }
+}
+
+function goHome() {
+  switchTab('home', { scrollTop: true });
+  try {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  } catch {
+    window.scrollTo(0, 0);
   }
 }
 
@@ -287,7 +341,7 @@ function activateGlobalSos() {
   switchTab('map');
   renderMapSidebar();
   renderMapFloatingBar();
-  syncMapMarkers(true);
+  scheduleMapInvalidate(true, 160);
   showToast('🆘 已篩選高亮所有育嬰室、70°C 熱水、尿布台與乾淨廁所據點！');
 }
 
@@ -298,7 +352,7 @@ async function loadWeather(spotId = ui.selectedWeatherSpot, forceToast = false) 
   ui.selectedWeatherSpot = spotId;
   ui.weatherLoading = true;
   ui.weatherError = null;
-  renderItineraryTab();
+  renderHomeTab();
 
   try {
     const data = await fetchSpotWeather(spotId);
@@ -312,7 +366,7 @@ async function loadWeather(spotId = ui.selectedWeatherSpot, forceToast = false) 
     ui.weatherLoading = false;
     ui.weatherError = '目前無法連線 Open-Meteo，請連網後點擊重新整理。';
   }
-  renderItineraryTab();
+  renderHomeTab();
   renderPrepareTab();
   updateSmartPackingBadge();
 }
@@ -387,21 +441,38 @@ function getPreTripAlerts() {
   return alerts;
 }
 
-function renderItineraryTab() {
-  const root = document.getElementById('itineraryRoot');
-  if (!root) return;
-
+/* ==========================================================================
+   TAB 1: 主頁（Home 總覽儀表板：今日行程預覽、富士山天氣、航班租車接送提醒、SOS 快捷）
+   ========================================================================== */
+function getCurrentTripDay() {
   const totalDays = getTripTotalDays();
-  if (ui.selectedDay > totalDays) ui.selectedDay = totalDays;
+  if (state.tripInfo?.startDate) {
+    const diff = daysUntil(state.tripInfo.startDate);
+    if (diff !== null && diff <= 0) {
+      const dayIdx = Math.abs(diff) + 1;
+      if (dayIdx >= 1 && dayIdx <= totalDays) return dayIdx;
+    }
+  }
+  return Math.min(ui.selectedDay || 1, totalDays);
+}
+
+function renderHomeTab() {
+  const root = document.getElementById('homeRoot');
+  if (!root) return;
 
   const alerts = getPreTripAlerts();
   const car = state.tripInfo.carRental;
+  const fl = state.tripInfo.flights;
+  const tr = state.tripInfo.airportTransfer;
   const seasonal = getSeasonalReminder(state.tripInfo.startDate);
+  const planner = state.routePlanner || {};
 
+  const previewDay = getCurrentTripDay();
   const dayItems = (state.itinerary || [])
-    .filter((i) => !i.deleted && Number(i.day) === ui.selectedDay)
+    .filter((i) => !i.deleted && Number(i.day) === previewDay)
     .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-
+  const upcomingItems = dayItems.filter((i) => !i.visited);
+  const previewList = (upcomingItems.length > 0 ? upcomingItems : dayItems).slice(0, 3);
   const visitedCount = dayItems.filter((i) => i.visited).length;
 
   // Alert Banner HTML
@@ -425,6 +496,95 @@ function renderItineraryTab() {
     </div>
   `
       : '';
+
+  // Today Itinerary Preview Card
+  const todayPreviewHtml = `
+    <div class="card home-preview-card" id="homeTodayPreviewCard">
+      <div class="card-header" style="margin-bottom:8px;">
+        <div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <h3 class="card-title">🗓️ 今日行程預覽（Day ${previewDay}）</h3>
+            <span class="badge badge-coral">${esc(formatDayDate(previewDay) || `第 ${previewDay} 天`)}</span>
+          </div>
+          <p class="card-subtitle">已造訪 ${visitedCount} / ${dayItems.length} 站・點擊卡片立即進入正式行程表</p>
+        </div>
+        <button type="button" class="btn btn-xs btn-primary" id="homeGoItinBtn">看完整行程 →</button>
+      </div>
+
+      ${
+        planner.appliedLabel
+          ? `<div style="margin-bottom:9px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:var(--sage-soft);padding:6px 10px;border-radius:10px;font-size:12px;color:var(--sage-deep);font-weight:700;">
+              <span>🌿 套用路線：${esc(planner.appliedLabel)}</span>
+              <button type="button" class="btn btn-xs btn-outline" id="homeGoPlannerBtn" onclick="event.stopPropagation()">切換預排</button>
+             </div>`
+          : ''
+      }
+
+      ${
+        previewList.length === 0
+          ? `<div style="padding:14px;background:var(--bg-page);border-radius:14px;text-align:center;color:var(--text-sub);font-size:13px;">Day ${previewDay} 尚無行程，點擊前往安排！</div>`
+          : `<div style="display:flex;flex-direction:column;gap:7px;">
+              ${previewList
+                .map(
+                  (it) => `
+                <div class="preview-stop-row">
+                  <div style="min-width:0;">
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      <span class="badge badge-coral">${esc(it.time || '--:--')}</span>
+                      <span style="font-weight:800;font-size:13.8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(it.title)}</span>
+                    </div>
+                    ${it.mapCode ? `<div style="font-size:11.5px;color:var(--text-sub);margin-top:2px;">MapCode：<strong>${esc(it.mapCode)}</strong></div>` : ''}
+                  </div>
+                  ${
+                    it.mapCode
+                      ? `<button type="button" class="btn btn-xs btn-cream" data-copy="${esc(it.mapCode)}" data-copy-label="MapCode" onclick="event.stopPropagation()">複製</button>`
+                      : `<span style="color:var(--text-muted);font-size:13px;">›</span>`
+                  }
+                </div>
+              `
+                )
+                .join('')}
+            </div>`
+      }
+    </div>
+  `;
+
+  // Quick Flight / Car / Transfer Highlights + SOS Quick Entry
+  const transferDoneCount = (tr.outbound.booked ? 1 : 0) + (tr.return.booked ? 1 : 0);
+  const quickHubHtml = `
+    <div class="card">
+      <div class="card-header" style="margin-bottom:10px;">
+        <div>
+          <h3 class="card-title">✈️ 航班・租車・接送重點總覽</h3>
+          <p class="card-subtitle">${esc(state.tripInfo.startDate || '')} ～ ${esc(state.tripInfo.endDate || '')}・${state.tripInfo.adults || 2} 大 ${state.tripInfo.children || 0} 小</p>
+        </div>
+        <button type="button" class="btn btn-xs btn-cream" id="homeEditTripBtn">✏️ 旅程設定</button>
+      </div>
+
+      <div class="home-kpi-grid">
+        <button type="button" class="home-kpi-tile" data-jump-tab="flight-hotel" data-jump-id="flightHotelRoot">
+          <span style="font-size:11.5px;font-weight:800;color:var(--text-sub);">✈️ 去程航班</span>
+          <span style="font-size:15px;font-weight:900;color:var(--text-main);">${esc(fl.outbound.flightNo || '未填')}・${esc(fl.outbound.departTime || '--:--')}</span>
+          <span style="font-size:11.5px;color:var(--text-sub);">${esc(fl.outbound.departAirport || '')} → ${esc(fl.outbound.arriveAirport || '')}</span>
+        </button>
+        <button type="button" class="home-kpi-tile" data-jump-tab="flight-hotel" data-jump-id="airportTransferSection" style="background:${transferDoneCount === 2 ? 'var(--sage-soft)' : 'var(--alert-soft)'};">
+          <span style="font-size:11.5px;font-weight:800;color:${transferDoneCount === 2 ? 'var(--sage-deep)' : 'var(--alert-deep)'};">🚕 機場接送</span>
+          <span style="font-size:15px;font-weight:900;color:${transferDoneCount === 2 ? 'var(--sage-deep)' : 'var(--alert-deep)'};">${transferDoneCount === 2 ? '✅ 皆已預約' : `⚠️ 尚有 ${2 - transferDoneCount} 趟未約`}</span>
+          <span style="font-size:11.5px;color:var(--text-sub);">點擊直達預約管理 →</span>
+        </button>
+        <button type="button" class="home-kpi-tile" id="homeSosQuickBtn" style="background:var(--alert-soft);border-color:rgba(217,107,107,0.4);">
+          <span style="font-size:11.5px;font-weight:800;color:var(--alert-deep);">🆘 親子急救地圖</span>
+          <span style="font-size:14.5px;font-weight:900;color:var(--alert-deep);">急找育嬰室／熱水／廁所</span>
+          <span style="font-size:11.5px;color:#7D3333;">一鍵顯示精確樓層與爸爸可否進入</span>
+        </button>
+        <button type="button" class="home-kpi-tile" id="homePlannerQuickBtn" style="background:var(--sage-soft);border-color:rgba(127,166,138,0.45);">
+          <span style="font-size:11.5px;font-weight:800;color:var(--sage-deep);">🌿 晴天／雨天預排</span>
+          <span style="font-size:14.5px;font-weight:900;color:var(--sage-deep);">樹枝圖切換 Plan A / B</span>
+          <span style="font-size:11.5px;color:var(--sage-deep);">左右手滑秒換行程路線 →</span>
+        </button>
+      </div>
+    </div>
+  `;
 
   // Weather Widget HTML
   const spotPills = FUJI_SPOTS.map(
@@ -503,7 +663,7 @@ function renderItineraryTab() {
   `
     : '';
 
-  // Car Rental Collapsible Card
+  // Car Rental Collapsible Card (Lives cleanly on Home!)
   const carHtml = `
     <div class="card">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -576,81 +736,15 @@ function renderItineraryTab() {
     </div>
   `;
 
-  // Day Selector Pills
-  const dayTabsHtml = Array.from({ length: totalDays }, (_, i) => i + 1)
-    .map(
-      (d) => `
-      <button type="button" class="day-tab-btn ${ui.selectedDay === d ? 'active' : ''}" data-select-day="${d}">
-        <span class="day-tab-num">Day ${d}</span>
-        <span class="day-tab-date">${esc(formatDayDate(d) || `第 ${d} 天`)}</span>
-      </button>
-    `
-    )
-    .join('');
-
-  // Itinerary List HTML
-  const itinCardsHtml =
-    dayItems.length === 0
-      ? `
-      <div class="card card-cream" style="text-align:center;padding:28px 16px;">
-        <div style="font-size:34px;margin-bottom:6px;">🗺️</div>
-        <div style="font-weight:800;margin-bottom:4px;">Day ${ui.selectedDay} 還沒有安排行程</div>
-        <p class="card-subtitle" style="margin-bottom:14px;">點擊下方按鈕新增富士山景點、親子餐廳或休息站補給！</p>
-        <button type="button" class="btn btn-primary" data-add-itin-day="${ui.selectedDay}">＋ 新增 Day ${ui.selectedDay} 行程</button>
-      </div>
-    `
-      : dayItems
-          .map((item) => {
-            const activeTags = FAMILY_TAGS.filter((t) => item.tags?.[t.key]);
-            return `
-          <article class="itin-card ${item.visited ? 'visited' : ''}">
-            <div class="itin-top">
-              <div class="itin-time-col">
-                <span class="itin-time-pill">${esc(item.time || '--:--')}</span>
-                <span class="badge badge-cream">${esc(item.category || '行程')}</span>
-              </div>
-              <button type="button" class="check-circle ${item.visited ? 'checked' : ''}" data-toggle-visited="${esc(item.id)}" title="標記已造訪">✓</button>
-            </div>
-
-            <h4 class="itin-title">${esc(item.title)}</h4>
-            ${item.address ? `<div style="font-size:12.5px;color:var(--text-sub);margin-bottom:6px;">📍 ${esc(item.address)}</div>` : ''}
-            ${item.parking ? `<div style="font-size:12.8px;color:var(--text-main);margin-bottom:6px;">🅿️ <strong>停車：</strong>${esc(item.parking)}</div>` : ''}
-            ${item.notes ? `<p style="margin:0 0 8px;font-size:13px;color:var(--text-sub);">${esc(item.notes)}</p>` : ''}
-
-            ${
-              activeTags.length > 0
-                ? `<div class="pill-row" style="margin-bottom:8px;">
-                    ${activeTags.map((t) => `<span class="badge badge-sage">${t.icon} ${t.label}</span>`).join('')}
-                   </div>`
-                : ''
-            }
-
-            <div class="itin-actions">
-              <div class="mapcode-box">
-                <span class="mapcode-label">MapCode</span>
-                <span class="mapcode-val">${esc(item.mapCode || '未設定')}</span>
-                ${
-                  item.mapCode
-                    ? `<button type="button" class="btn btn-xs btn-primary" data-copy="${esc(item.mapCode)}" data-copy-label="MapCode">複製</button>`
-                    : ''
-                }
-                <button type="button" class="btn btn-xs btn-ghost" data-quick-mapcode="itinerary" data-item-id="${esc(item.id)}" title="校正編輯 MapCode">✏️</button>
-              </div>
-
-              <a class="btn btn-xs btn-sage" href="${esc(getGoogleMapsUrl(item))}" target="_blank" rel="noopener">🧭 Google 導航</a>
-              <button type="button" class="btn btn-xs btn-cream" data-edit-itin="${esc(item.id)}">編輯</button>
-              <button type="button" class="btn btn-xs btn-ghost" data-del-itin="${esc(item.id)}">刪除</button>
-            </div>
-          </article>
-        `;
-          })
-          .join('');
-
   root.innerHTML = `
     <div class="fold-grid">
       <div class="fold-col">
         ${alertHtml}
+        ${todayPreviewHtml}
+        ${quickHubHtml}
+      </div>
 
+      <div class="fold-col">
         <!-- Live Mt. Fuji Weather Card -->
         <div class="card">
           <div class="card-header" style="margin-bottom:8px;">
@@ -667,33 +761,29 @@ function renderItineraryTab() {
 
         ${carHtml}
       </div>
-
-      <div class="fold-col">
-        <div class="card" style="padding:14px;">
-          <div class="section-bar" style="margin-bottom:10px;">
-            <div>
-              <h3 class="card-title">🗓️ 每日自駕行程</h3>
-              <p class="card-subtitle">Day ${ui.selectedDay} 已造訪 ${visitedCount} / ${dayItems.length} 站・點擊圓圈打勾</p>
-            </div>
-            <button type="button" class="btn btn-sm btn-primary" data-add-itin-day="${ui.selectedDay}">＋ 新增行程</button>
-          </div>
-          <div class="scroll-pills">
-            ${dayTabsHtml}
-            <button type="button" class="day-tab-btn" id="addExtraDayBtn" style="border-style:dashed;">
-              <span class="day-tab-num">＋</span>
-              <span class="day-tab-date">加一天</span>
-            </button>
-          </div>
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:12px;">
-          ${itinCardsHtml}
-        </div>
-      </div>
     </div>
   `;
 
-  // Bind Tab 1 Events
+  // Bind Home Tab Events
+  root.querySelector('#homeTodayPreviewCard')?.addEventListener('click', () => {
+    ui.selectedDay = previewDay;
+    renderItineraryTab();
+    switchTab('itinerary');
+  });
+  root.querySelector('#homeGoItinBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    ui.selectedDay = previewDay;
+    renderItineraryTab();
+    switchTab('itinerary');
+  });
+  root.querySelector('#homeGoPlannerBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    switchTab('planner');
+  });
+  root.querySelector('#homeEditTripBtn')?.addEventListener('click', () => openTripInfoModal());
+  root.querySelector('#homeSosQuickBtn')?.addEventListener('click', () => activateGlobalSos());
+  root.querySelector('#homePlannerQuickBtn')?.addEventListener('click', () => switchTab('planner'));
+
   root.querySelectorAll('[data-jump-tab]').forEach((el) => {
     el.addEventListener('click', () => {
       const tab = el.dataset.jumpTab;
@@ -702,7 +792,7 @@ function renderItineraryTab() {
       setTimeout(() => {
         const target = document.getElementById(scrollId);
         if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 100);
+      }, 120);
     });
   });
 
@@ -715,9 +805,142 @@ function renderItineraryTab() {
 
   root.querySelector('#toggleCarRentalBtn')?.addEventListener('click', () => {
     ui.carRentalExpanded = !ui.carRentalExpanded;
-    renderItineraryTab();
+    renderHomeTab();
   });
   root.querySelector('#editCarRentalBtn')?.addEventListener('click', () => openCarRentalModal());
+
+  bindCommonCopyAndMapcode(root);
+}
+
+/* ==========================================================================
+   TAB 2: 正式行程頁（極簡清爽：頂部只留天數選擇列＋路線標籤，下方直接進入時間軸）
+   ========================================================================== */
+function renderItineraryTab() {
+  const root = document.getElementById('itineraryRoot');
+  if (!root) return;
+
+  const totalDays = getTripTotalDays();
+  if (ui.selectedDay > totalDays) ui.selectedDay = totalDays;
+
+  const dayItems = (state.itinerary || [])
+    .filter((i) => !i.deleted && Number(i.day) === ui.selectedDay)
+    .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+
+  const visitedCount = dayItems.filter((i) => i.visited).length;
+  const appliedLabel = state.routePlanner?.appliedLabel || '標準路線';
+
+  // Day Selector Pills
+  const dayTabsHtml = Array.from({ length: totalDays }, (_, i) => i + 1)
+    .map(
+      (d) => `
+      <button type="button" class="day-tab-btn ${ui.selectedDay === d ? 'active' : ''}" data-select-day="${d}">
+        <span class="day-tab-num">Day ${d}</span>
+        <span class="day-tab-date">${esc(formatDayDate(d) || `第 ${d} 天`)}</span>
+      </button>
+    `
+    )
+    .join('');
+
+  // Itinerary Timeline HTML
+  const itinCardsHtml =
+    dayItems.length === 0
+      ? `
+      <div class="card card-cream" style="text-align:center;padding:28px 16px;">
+        <div style="font-size:34px;margin-bottom:6px;">🗺️</div>
+        <div style="font-weight:800;margin-bottom:4px;">Day ${ui.selectedDay} 還沒有安排行程</div>
+        <p class="card-subtitle" style="margin-bottom:14px;">點擊下方按鈕新增景點，或前往「預排」分頁一鍵套用晴天／雨天路線！</p>
+        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary" data-add-itin-day="${ui.selectedDay}">＋ 新增 Day ${ui.selectedDay} 行程</button>
+          <button type="button" class="btn btn-sage" id="emptyGoPlannerBtn">🌿 前往行程預排</button>
+        </div>
+      </div>
+    `
+      : `
+      <div class="itin-timeline-list">
+        ${dayItems
+          .map((item) => {
+            const activeTags = FAMILY_TAGS.filter((t) => item.tags?.[t.key]);
+            return `
+          <div class="itin-timeline-item ${item.visited ? 'is-visited' : ''}">
+            <article class="itin-card ${item.visited ? 'visited' : ''}">
+              <div class="itin-top">
+                <div class="itin-time-col">
+                  <span class="itin-time-pill">${esc(item.time || '--:--')}</span>
+                  <span class="badge badge-cream">${esc(item.category || '行程')}</span>
+                </div>
+                <button type="button" class="check-circle ${item.visited ? 'checked' : ''}" data-toggle-visited="${esc(item.id)}" title="標記已造訪">✓</button>
+              </div>
+
+              <h4 class="itin-title">${esc(item.title)}</h4>
+              ${item.address ? `<div style="font-size:12.5px;color:var(--text-sub);margin-bottom:6px;">📍 ${esc(item.address)}</div>` : ''}
+              ${item.parking ? `<div style="font-size:12.8px;color:var(--text-main);margin-bottom:6px;">🅿️ <strong>停車：</strong>${esc(item.parking)}</div>` : ''}
+              ${item.notes ? `<p style="margin:0 0 8px;font-size:13px;color:var(--text-sub);">${esc(item.notes)}</p>` : ''}
+
+              ${
+                activeTags.length > 0
+                  ? `<div class="pill-row" style="margin-bottom:8px;">
+                      ${activeTags.map((t) => `<span class="badge badge-sage">${t.icon} ${t.label}</span>`).join('')}
+                     </div>`
+                  : ''
+              }
+
+              <div class="itin-actions">
+                <div class="mapcode-box">
+                  <span class="mapcode-label">MapCode</span>
+                  <span class="mapcode-val">${esc(item.mapCode || '未設定')}</span>
+                  ${
+                    item.mapCode
+                      ? `<button type="button" class="btn btn-xs btn-primary" data-copy="${esc(item.mapCode)}" data-copy-label="MapCode">複製</button>`
+                      : ''
+                  }
+                  <button type="button" class="btn btn-xs btn-ghost" data-quick-mapcode="itinerary" data-item-id="${esc(item.id)}" title="校正編輯 MapCode">✏️</button>
+                </div>
+
+                <a class="btn btn-xs btn-sage" href="${esc(getGoogleMapsUrl(item))}" target="_blank" rel="noopener">🧭 Google 導航</a>
+                <button type="button" class="btn btn-xs btn-cream" data-edit-itin="${esc(item.id)}">編輯</button>
+                <button type="button" class="btn btn-xs btn-ghost" data-del-itin="${esc(item.id)}">刪除</button>
+              </div>
+            </article>
+          </div>
+        `;
+          })
+          .join('')}
+      </div>
+    `;
+
+  root.innerHTML = `
+    <div class="fold-grid fold-grid-itin">
+      <div class="itin-slim-bar">
+        <div class="itin-route-strip">
+          <span class="badge badge-sage" style="max-width:100%;white-space:normal;line-height:1.35;">🌿 路線：${esc(appliedLabel)}</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="btn btn-xs btn-outline" id="itinToPlannerBtn">切換預排</button>
+            <button type="button" class="btn btn-xs btn-primary" data-add-itin-day="${ui.selectedDay}">＋ 新增</button>
+          </div>
+        </div>
+
+        <div class="scroll-pills">
+          ${dayTabsHtml}
+          <button type="button" class="day-tab-btn" id="addExtraDayBtn" style="border-style:dashed;">
+            <span class="day-tab-num">＋</span>
+            <span class="day-tab-date">加一天</span>
+          </button>
+        </div>
+
+        <div style="font-size:12px;color:var(--text-sub);display:flex;justify-content:space-between;align-items:center;">
+          <span>Day ${ui.selectedDay}・${esc(formatDayDate(ui.selectedDay) || '')}</span>
+          <span>已造訪 <strong>${visitedCount} / ${dayItems.length}</strong> 站</span>
+        </div>
+      </div>
+
+      <div class="fold-col">
+        ${itinCardsHtml}
+      </div>
+    </div>
+  `;
+
+  root.querySelector('#itinToPlannerBtn')?.addEventListener('click', () => switchTab('planner'));
+  root.querySelector('#emptyGoPlannerBtn')?.addEventListener('click', () => switchTab('planner'));
 
   root.querySelectorAll('[data-select-day]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -728,7 +951,6 @@ function renderItineraryTab() {
 
   root.querySelector('#addExtraDayBtn')?.addEventListener('click', () => {
     const newDay = totalDays + 1;
-    // 延伸結束日期 1 天
     if (state.tripInfo.startDate) {
       const d = new Date(`${state.tripInfo.startDate}T00:00:00`);
       d.setDate(d.getDate() + newDay - 1);
@@ -779,6 +1001,503 @@ function renderItineraryTab() {
 }
 
 /* ==========================================================================
+   TAB 3: 行程預排（樹枝圖＋手滑切換 Plan A / Plan B＋一鍵套用正式行程）
+   ========================================================================== */
+function setBranchPlan(branchId, planKey) {
+  const branches = state.routePlanner?.branches || [];
+  const br = branches.find((b) => b.id === branchId && !b.deleted);
+  if (!br || br.selectedPlan === planKey) return;
+  br.selectedPlan = planKey;
+  br.updatedAt = nowIso();
+  state.routePlanner.updatedAt = nowIso();
+  commitState(true);
+  const chosen = br.plans?.[planKey];
+  showToast(`🌿 已切換為 ${chosen?.code || 'Plan ' + planKey}：${chosen?.name || ''}`);
+}
+
+function renderPlannerTab() {
+  const root = document.getElementById('plannerRoot');
+  if (!root) return;
+
+  const planner = state.routePlanner || { trunkTitle: 'Day 1 主幹出發', trunkSubtitle: '', branches: [] };
+  const activeBranches = (planner.branches || [])
+    .filter((b) => !b.deleted)
+    .sort((a, b) => (Number(a.afterDay) || 0) - (Number(b.afterDay) || 0));
+
+  const selectedSummaryParts = activeBranches.map((br) => {
+    const pk = br.selectedPlan === 'B' ? 'B' : 'A';
+    const pl = br.plans?.[pk];
+    const daysText = (br.targetDays || []).map((d) => `Day ${d}`).join('・');
+    return `${daysText} → ${pl?.code || 'Plan ' + pk}（${pl?.name || ''}）`;
+  });
+
+  const branchesHtml =
+    activeBranches.length === 0
+      ? `
+      <div class="tree-stem-wrap"><div class="tree-stem-line"></div></div>
+      <div class="card card-cream" style="text-align:center;padding:24px 16px;">
+        <div style="font-size:32px;margin-bottom:6px;">🌿</div>
+        <div style="font-weight:800;margin-bottom:4px;">尚未建立分岔路線決策點</div>
+        <p class="card-subtitle" style="margin-bottom:12px;">可自由建立「Day X 結束後 → 晴天 Plan A / 雨天 Plan B」分支路線！</p>
+        <button type="button" class="btn btn-primary" id="emptyAddBranchBtn">＋ 新增第一個分支決策點</button>
+      </div>
+    `
+      : activeBranches
+          .map((br, idx) => {
+            const sel = br.selectedPlan === 'B' ? 'B' : 'A';
+            const planA = br.plans?.A || { code: 'Plan A', name: '方案 A', badge: '', downstreamPath: '', summary: '', items: [] };
+            const planB = br.plans?.B || { code: 'Plan B', name: '方案 B', badge: '', downstreamPath: '', summary: '', items: [] };
+            const daysTag = (br.targetDays || []).map((d) => `Day ${d}`).join(' → ');
+
+            const renderSlide = (planKey, planObj) => {
+              const isA = planKey === 'A';
+              const items = Array.isArray(planObj.items) ? planObj.items : [];
+              return `
+                <div class="plan-swipe-slide">
+                  <div class="plan-detail-card ${isA ? 'is-plan-a' : 'is-plan-b'}">
+                    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                      <div>
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                          <span class="badge ${isA ? 'badge-coral' : 'badge-sage'}">${esc(planObj.code || `Plan ${planKey}`)}</span>
+                          ${planObj.badge ? `<span class="badge badge-cream">${esc(planObj.badge)}</span>` : ''}
+                        </div>
+                        <h4 style="margin:6px 0 3px;font-size:16px;font-weight:900;">${esc(planObj.name)}</h4>
+                      </div>
+                      <button type="button" class="btn btn-xs btn-cream" data-edit-branch="${esc(br.id)}">✏️ 編輯內容</button>
+                    </div>
+
+                    ${planObj.summary ? `<p style="margin:4px 0 6px;font-size:12.8px;color:var(--text-sub);">${esc(planObj.summary)}</p>` : ''}
+
+                    <div class="downstream-chain" style="border-left:4px solid ${isA ? 'var(--coral)' : 'var(--sage)'};">
+                      <span>🔗 銜接路徑：</span>
+                      <span style="color:${isA ? 'var(--coral-deep)' : 'var(--sage-deep)'};">${esc(planObj.downstreamPath || daysTag)}</span>
+                    </div>
+
+                    <div style="display:flex;flex-direction:column;gap:6px;">
+                      ${
+                        items.length === 0
+                          ? `<div style="font-size:12.5px;color:var(--text-muted);padding:6px 0;">尚未新增此方案行程站點，點右上「✏️ 編輯內容」加入。</div>`
+                          : items
+                              .map(
+                                (it) => `
+                            <div style="display:flex;align-items:center;gap:7px;font-size:12.6px;background:var(--bg-page);padding:7px 9px;border-radius:10px;">
+                              <span class="badge ${isA ? 'badge-coral' : 'badge-sage'}" style="font-size:10.5px;">D${it.day} ${esc(it.time || '')}</span>
+                              <span style="font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.title)}</span>
+                            </div>
+                          `
+                              )
+                              .join('')
+                      }
+                    </div>
+
+                    <div class="swipe-hint-bar">
+                      <span>${isA ? '👈 向左滑動看 Plan B 備案' : '👉 向右滑動切回 Plan A 主線'}</span>
+                      <button type="button" class="btn btn-xs ${isA ? 'btn-sage' : 'btn-primary'}" data-pick-plan="${esc(br.id)}" data-plan-key="${isA ? 'B' : 'A'}">
+                        切換至 ${isA ? 'Plan B' : 'Plan A'} ⇄
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            };
+
+            return `
+          <div class="tree-branch-section">
+            <div class="tree-stem-wrap">
+              <div class="tree-stem-line" style="background:${sel === 'A' ? 'var(--coral)' : 'var(--sage)'};"></div>
+            </div>
+
+            <!-- Decision Fork Node -->
+            <div class="tree-decision-node" style="border-color:${sel === 'A' ? 'var(--coral)' : 'var(--sage)'};">
+              <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+                <div>
+                  <span class="badge ${sel === 'A' ? 'badge-coral' : 'badge-sage'}">🌿 分岔決策 #${idx + 1}・Day ${br.afterDay} 結束後</span>
+                  <h4 style="margin:5px 0 2px;font-size:15.5px;font-weight:900;">${esc(br.decisionTitle)}</h4>
+                  <p style="margin:0;font-size:12.3px;color:var(--text-sub);">${esc(br.decisionSubtitle || '左右手滑或點擊切換 Plan A / Plan B')}</p>
+                </div>
+                <div style="display:flex;gap:4px;flex-shrink:0;">
+                  <button type="button" class="btn btn-xs btn-cream" data-edit-branch="${esc(br.id)}" title="編輯分支">✏️</button>
+                  <button type="button" class="btn btn-xs btn-ghost" data-del-branch="${esc(br.id)}" title="刪除分支">🗑️</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- SVG Rounded Notebook Fork Connector Lines -->
+            <div class="tree-fork-svg-wrap" aria-hidden="true">
+              <svg class="tree-fork-svg" viewBox="0 0 400 54" preserveAspectRatio="none">
+                <!-- Left Curve -> Plan A -->
+                <path class="fork-path ${sel === 'A' ? 'active-a' : ''}" d="M 200 0 C 200 28, 100 18, 100 54" />
+                <!-- Right Curve -> Plan B -->
+                <path class="fork-path ${sel === 'B' ? 'active-b' : ''}" d="M 200 0 C 200 28, 300 18, 300 54" />
+                <circle cx="200" cy="4" r="5" fill="${sel === 'A' ? '#E8927C' : '#7FA68A'}" />
+                <circle cx="100" cy="50" r="${sel === 'A' ? '6' : '4'}" fill="${sel === 'A' ? '#E8927C' : '#D8CCBC'}" />
+                <circle cx="300" cy="50" r="${sel === 'B' ? '6' : '4'}" fill="${sel === 'B' ? '#7FA68A' : '#D8CCBC'}" />
+              </svg>
+            </div>
+
+            <!-- Plan A / Plan B Quick Pills -->
+            <div class="plan-pill-switcher">
+              <button type="button" class="plan-tab-pill ${sel === 'A' ? 'active-a' : ''}" data-pick-plan="${esc(br.id)}" data-plan-key="A">
+                <span style="font-size:11px;font-weight:800;color:${sel === 'A' ? 'var(--coral-deep)' : 'var(--text-sub)'};">${sel === 'A' ? '● 已選中 Plan A' : '○ Plan A'}</span>
+                <span style="font-size:13.2px;font-weight:800;color:var(--text-main);">${esc(planA.name)}</span>
+              </button>
+              <button type="button" class="plan-tab-pill ${sel === 'B' ? 'active-b' : ''}" data-pick-plan="${esc(br.id)}" data-plan-key="B">
+                <span style="font-size:11px;font-weight:800;color:${sel === 'B' ? 'var(--sage-deep)' : 'var(--text-sub)'};">${sel === 'B' ? '● 已選中 Plan B' : '○ Plan B'}</span>
+                <span style="font-size:13.2px;font-weight:800;color:var(--text-main);">${esc(planB.name)}</span>
+              </button>
+            </div>
+
+            <!-- Touch-Swipeable Plan Stage -->
+            <div class="plan-swipe-stage" data-swipe-branch="${esc(br.id)}" data-current-plan="${sel}">
+              <div class="plan-swipe-track" style="transform:translateX(${sel === 'A' ? '0%' : '-50%'});">
+                ${renderSlide('A', planA)}
+                ${renderSlide('B', planB)}
+              </div>
+            </div>
+          </div>
+        `;
+          })
+          .join('');
+
+  root.innerHTML = `
+    <div class="fold-grid">
+      <!-- LEFT: Apply Bar & Current Route Decision Summary -->
+      <div class="fold-col">
+        <div class="planner-apply-bar">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div>
+              <h3 class="card-title">🌿 行程預排・樹枝圖路線切換</h3>
+              <p class="card-subtitle">左右手滑切換 Plan A / Plan B，選好後一鍵同步至正式行程＆雙端雲端</p>
+            </div>
+            <button type="button" class="btn btn-xs btn-outline" id="addBranchBtn">＋ 新增分支</button>
+          </div>
+
+          <div style="background:rgba(255,255,255,0.82);border-radius:14px;padding:11px 12px;font-size:12.6px;display:flex;flex-direction:column;gap:4px;">
+            <div style="font-weight:800;color:var(--text-main);">📌 目前樹枝圖選中路線：</div>
+            ${
+              selectedSummaryParts.length === 0
+                ? `<div style="color:var(--text-sub);">尚未設定分支決策</div>`
+                : selectedSummaryParts.map((line) => `<div style="color:var(--sage-deep);font-weight:700;">• ${esc(line)}</div>`).join('')
+            }
+            ${
+              planner.appliedLabel
+                ? `<div style="margin-top:4px;padding-top:6px;border-top:1px dashed var(--border-soft);color:var(--text-sub);font-size:12px;">正式行程目前套用：<strong>${esc(planner.appliedLabel)}</strong></div>`
+                : ''
+            }
+          </div>
+
+          <button type="button" class="btn btn-sage btn-block" id="applyPlannerRouteBtn" ${activeBranches.length === 0 ? 'disabled' : ''}>
+            ✨ 套用目前選擇的路線到正式行程
+          </button>
+        </div>
+
+        <div class="card card-cream" style="padding:13px;font-size:12.5px;color:var(--text-sub);">
+          <div style="font-weight:800;color:var(--text-main);margin-bottom:4px;">💡 手帳樹枝圖操作秘訣</div>
+          <div>1. 在下方分支卡片上<strong>左右手滑</strong>（或點擊 Plan A / B 標籤）即可即時切換路線並高亮下游連接線。</div>
+          <div style="margin-top:3px;">2. 切換狀態會透過 Firebase Firestore 即時同步給另一半一起討論。</div>
+          <div style="margin-top:3px;">3. 確認當天天氣後，按下上方「套用目前選擇的路線到正式行程」，就會自動更新對應天數的正式行程表！</div>
+        </div>
+      </div>
+
+      <!-- RIGHT: Vertical Trunk & Branching Tree Canvas -->
+      <div class="fold-col">
+        <div class="tree-board">
+          <div class="tree-root-card">
+            <span class="badge badge-coral">🚗 旅程起點・共用主幹</span>
+            <h3 style="margin:6px 0 3px;font-size:16.5px;font-weight:900;">${esc(planner.trunkTitle || 'Day 1 主幹出發')}</h3>
+            <p style="margin:0;font-size:12.8px;color:var(--text-sub);">${esc(planner.trunkSubtitle || '')}</p>
+          </div>
+          ${branchesHtml}
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Bind Click Switches
+  root.querySelectorAll('[data-pick-plan]').forEach((btn) => {
+    btn.addEventListener('click', () => setBranchPlan(btn.dataset.pickPlan, btn.dataset.planKey));
+  });
+
+  // Bind Touch Swipe Gesture (touchstart / touchmove / touchend) on every branch stage
+  root.querySelectorAll('[data-swipe-branch]').forEach((stage) => {
+    const branchId = stage.dataset.swipeBranch;
+    const track = stage.querySelector('.plan-swipe-track');
+    if (!track) return;
+
+    let startX = 0;
+    let startY = 0;
+    let deltaX = 0;
+    let isHorizontalSwipe = null;
+
+    stage.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!e.touches || e.touches.length !== 1) return;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        deltaX = 0;
+        isHorizontalSwipe = null;
+        track.classList.add('dragging');
+      },
+      { passive: true }
+    );
+
+    stage.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!e.touches || e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - startX;
+        const dy = e.touches[0].clientY - startY;
+        if (isHorizontalSwipe === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+          isHorizontalSwipe = Math.abs(dx) > Math.abs(dy);
+        }
+        if (!isHorizontalSwipe) return;
+        deltaX = dx;
+        const curPlan = stage.dataset.currentPlan === 'B' ? 'B' : 'A';
+        const basePct = curPlan === 'A' ? 0 : -50;
+        const stageW = stage.clientWidth || 320;
+        const dragPct = Math.max(-42, Math.min(42, (deltaX / stageW) * 50));
+        track.style.transform = `translateX(${basePct + dragPct}%)`;
+      },
+      { passive: true }
+    );
+
+    const endSwipe = () => {
+      track.classList.remove('dragging');
+      const curPlan = stage.dataset.currentPlan === 'B' ? 'B' : 'A';
+      if (isHorizontalSwipe && Math.abs(deltaX) >= 48) {
+        if (deltaX < 0 && curPlan === 'A') {
+          setBranchPlan(branchId, 'B');
+          return;
+        }
+        if (deltaX > 0 && curPlan === 'B') {
+          setBranchPlan(branchId, 'A');
+          return;
+        }
+      }
+      // Snap back cleanly
+      track.style.transform = `translateX(${curPlan === 'A' ? '0%' : '-50%'})`;
+    };
+
+    stage.addEventListener('touchend', endSwipe, { passive: true });
+    stage.addEventListener('touchcancel', endSwipe, { passive: true });
+  });
+
+  // Add / Edit / Delete Branch
+  root.querySelector('#addBranchBtn')?.addEventListener('click', () => openBranchModal(null));
+  root.querySelector('#emptyAddBranchBtn')?.addEventListener('click', () => openBranchModal(null));
+
+  root.querySelectorAll('[data-edit-branch]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const br = (state.routePlanner?.branches || []).find((b) => b.id === btn.dataset.editBranch);
+      if (br) openBranchModal(br);
+    });
+  });
+
+  root.querySelectorAll('[data-del-branch]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const br = (state.routePlanner?.branches || []).find((b) => b.id === btn.dataset.delBranch);
+      if (br && confirm(`確定要刪除分支決策點「${br.decisionTitle}」嗎？`)) {
+        br.deleted = true;
+        br.updatedAt = nowIso();
+        state.routePlanner.updatedAt = nowIso();
+        commitState(true);
+        showToast('已刪除分支決策點');
+      }
+    });
+  });
+
+  // Apply Chosen Route to Official Itinerary (with Secondary Confirmation Modal)
+  root.querySelector('#applyPlannerRouteBtn')?.addEventListener('click', () => {
+    const affectedDaysList = Array.from(
+      new Set(activeBranches.flatMap((b) => (Array.isArray(b.targetDays) ? b.targetDays : [])))
+    ).sort((a, b) => a - b);
+
+    openModal(
+      '✨ 確認套用路線到正式行程？',
+      `
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <div class="card card-cream" style="padding:12px;font-size:13px;">
+          <div style="font-weight:800;margin-bottom:6px;">將套用以下選擇到「正式行程表」：</div>
+          ${selectedSummaryParts.map((s) => `<div style="color:var(--sage-deep);font-weight:700;margin-bottom:3px;">✓ ${esc(s)}</div>`).join('')}
+        </div>
+        <div style="background:var(--amber-soft);border:1px solid #EBD6B2;border-radius:12px;padding:10px 12px;font-size:12.5px;color:#6B4D1E;">
+          ⚠️ <strong>二次確認提醒：</strong>此動作將更新 <strong>Day ${affectedDaysList.join('、Day ')}</strong> 的正式行程內容（未涵蓋的天數如 Day 1 主幹會完整保留），並自動透過 Firebase 同步給另一支手機。
+        </div>
+        <div class="form-row-2">
+          <button type="button" class="btn btn-cream" id="cancelApplyRouteBtn">先再想想</button>
+          <button type="button" class="btn btn-sage" id="confirmApplyRouteBtn">✅ 確定套用更新</button>
+        </div>
+      </div>
+    `,
+      (body) => {
+        body.querySelector('#cancelApplyRouteBtn').addEventListener('click', closeModal);
+        body.querySelector('#confirmApplyRouteBtn').addEventListener('click', () => {
+          const result = applyRoutePlannerToItinerary(state);
+          commitState(true);
+          closeModal();
+          if (result.updatedDays.length > 0) {
+            ui.selectedDay = result.updatedDays[0];
+          }
+          renderItineraryTab();
+          switchTab('itinerary');
+          showToast(`✨ 已套用至 Day ${result.updatedDays.join('、')}（共 ${result.addedCount} 站）！`);
+        });
+      }
+    );
+  });
+}
+
+function openBranchModal(existing) {
+  const br = existing || {
+    afterDay: 1,
+    targetDays: [2],
+    decisionTitle: 'Day 1 結束後・新路線決策點',
+    decisionSubtitle: '左右手滑切換 Plan A 或 Plan B',
+    selectedPlan: 'A',
+    plans: {
+      A: { code: 'Plan A', name: '☀️ 晴天方案', badge: '主路線', downstreamPath: 'Day 2 戶外景點', summary: '', items: [] },
+      B: { code: 'Plan B', name: '🌧️ 雨天備案', badge: '室內備案', downstreamPath: 'Day 2 室內親子館', summary: '', items: [] }
+    }
+  };
+
+  const itemsToText = (items = []) =>
+    items.map((it) => `D${it.day || br.targetDays?.[0] || 2} | ${it.time || '10:00'} | ${it.title || ''} | ${it.mapCode || ''}`).join('\n');
+
+  const parseItemsText = (txt, defaultDay) =>
+    (txt || '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const parts = line.split('|').map((s) => s.trim());
+        const dMatch = (parts[0] || '').match(/\d+/);
+        const day = dMatch ? Number(dMatch[0]) : defaultDay;
+        const time = parts[1] || '10:00';
+        const title = parts[2] || parts[0] || '未命名行程';
+        const mapCode = parts[3] || '';
+        return {
+          day,
+          time,
+          title,
+          category: '親子景點',
+          address: '',
+          mapCode,
+          parking: '',
+          notes: '',
+          tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+        };
+      });
+
+  openModal(
+    existing ? '✏️ 編輯分支決策點（Plan A / Plan B）' : '🌿 新增分支決策點',
+    `
+    <form id="branchForm" style="display:flex;flex-direction:column;gap:11px;">
+      <div class="form-row-2">
+        <div class="form-group">
+          <label class="form-label">在哪一天之後分岔（Day X）</label>
+          <input type="number" min="1" max="29" class="form-control" id="brAfter" value="${Number(br.afterDay) || 1}" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label">涵蓋天數（逗號分隔，如 2,3）</label>
+          <input class="form-control" id="brDays" value="${esc((br.targetDays || [2]).join(','))}" required />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">決策點標題</label>
+        <input class="form-control" id="brTitle" value="${esc(br.decisionTitle)}" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label">決策提示說明</label>
+        <input class="form-control" id="brSub" value="${esc(br.decisionSubtitle || '')}" />
+      </div>
+
+      <hr style="border:none;border-top:1px dashed var(--border-strong);width:100%;" />
+      <div style="font-weight:900;color:var(--coral-deep);">Plan A 設定</div>
+      <div class="form-row-2">
+        <div class="form-group"><label class="form-label">Plan A 名稱</label><input class="form-control" id="brAName" value="${esc(br.plans?.A?.name || '')}" required /></div>
+        <div class="form-group"><label class="form-label">特色標籤</label><input class="form-control" id="brABadge" value="${esc(br.plans?.A?.badge || '')}" /></div>
+      </div>
+      <div class="form-group"><label class="form-label">下游銜接路徑描述</label><input class="form-control" id="brAPath" value="${esc(br.plans?.A?.downstreamPath || '')}" /></div>
+      <div class="form-group"><label class="form-label">方案摘要</label><input class="form-control" id="brASum" value="${esc(br.plans?.A?.summary || '')}" /></div>
+      <div class="form-group">
+        <label class="form-label">Plan A 行程站點（每行一筆：D天數 | 時間 | 名稱 | MapCode）</label>
+        <textarea class="form-control" id="brAItems" style="min-height:92px;font-size:12.5px;">${esc(itemsToText(br.plans?.A?.items))}</textarea>
+      </div>
+
+      <hr style="border:none;border-top:1px dashed var(--border-strong);width:100%;" />
+      <div style="font-weight:900;color:var(--sage-deep);">Plan B 設定</div>
+      <div class="form-row-2">
+        <div class="form-group"><label class="form-label">Plan B 名稱</label><input class="form-control" id="brBName" value="${esc(br.plans?.B?.name || '')}" required /></div>
+        <div class="form-group"><label class="form-label">特色標籤</label><input class="form-control" id="brBBadge" value="${esc(br.plans?.B?.badge || '')}" /></div>
+      </div>
+      <div class="form-group"><label class="form-label">下游銜接路徑描述</label><input class="form-control" id="brBPath" value="${esc(br.plans?.B?.downstreamPath || '')}" /></div>
+      <div class="form-group"><label class="form-label">方案摘要</label><input class="form-control" id="brBSum" value="${esc(br.plans?.B?.summary || '')}" /></div>
+      <div class="form-group">
+        <label class="form-label">Plan B 行程站點（每行一筆：D天數 | 時間 | 名稱 | MapCode）</label>
+        <textarea class="form-control" id="brBItems" style="min-height:92px;font-size:12.5px;">${esc(itemsToText(br.plans?.B?.items))}</textarea>
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-block">💾 儲存分支預排</button>
+    </form>
+  `,
+    (body) => {
+      body.querySelector('#branchForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const afterDay = Number(body.querySelector('#brAfter').value) || 1;
+        const targetDays = body
+          .querySelector('#brDays')
+          .value.split(/[,，\s]+/)
+          .map((n) => Number(n))
+          .filter((n) => n >= 1 && n <= 30);
+        const defDay = targetDays[0] || afterDay + 1;
+
+        const payload = {
+          afterDay,
+          targetDays: targetDays.length > 0 ? targetDays : [defDay],
+          decisionTitle: body.querySelector('#brTitle').value.trim(),
+          decisionSubtitle: body.querySelector('#brSub').value.trim(),
+          plans: {
+            A: {
+              code: 'Plan A',
+              name: body.querySelector('#brAName').value.trim(),
+              badge: body.querySelector('#brABadge').value.trim(),
+              downstreamPath: body.querySelector('#brAPath').value.trim(),
+              summary: body.querySelector('#brASum').value.trim(),
+              items: parseItemsText(body.querySelector('#brAItems').value, defDay)
+            },
+            B: {
+              code: 'Plan B',
+              name: body.querySelector('#brBName').value.trim(),
+              badge: body.querySelector('#brBBadge').value.trim(),
+              downstreamPath: body.querySelector('#brBPath').value.trim(),
+              summary: body.querySelector('#brBSum').value.trim(),
+              items: parseItemsText(body.querySelector('#brBItems').value, defDay)
+            }
+          },
+          updatedAt: nowIso()
+        };
+
+        if (existing) {
+          Object.assign(existing, payload);
+        } else {
+          state.routePlanner.branches.push({
+            id: generateId('branch'),
+            selectedPlan: 'A',
+            ...payload,
+            deleted: false
+          });
+        }
+        state.routePlanner.updatedAt = nowIso();
+        commitState(true);
+        closeModal();
+        showToast(existing ? '✅ 已更新分支內容' : '🌿 已新增分支決策點！');
+      });
+    }
+  );
+}
+
+/* ==========================================================================
    TAB 2: 互動地圖與「SOS 急找育嬰室／熱水／廁所」
    ========================================================================== */
 function getFilteredMapPins() {
@@ -824,6 +1543,15 @@ function ensureLeafletMap() {
   });
 
   ui.leafletMap = map;
+
+  // 監聽視窗縮放與容器尺寸變化（Fold 8 展開／收合自動重算地圖尺寸）
+  const mapEl = document.getElementById('leafletMap');
+  if (mapEl && typeof ResizeObserver !== 'undefined' && !ui.mapResizeObserver) {
+    ui.mapResizeObserver = new ResizeObserver(() => {
+      scheduleMapInvalidate(false, 120);
+    });
+    ui.mapResizeObserver.observe(mapEl);
+  }
 }
 
 function syncMapMarkers(fitBounds = false) {
@@ -987,7 +1715,7 @@ function renderMapSidebar() {
 
       ${nearbyHtml}
 
-      <div style="display:flex;flex-direction:column;gap:10px;max-height:540px;overflow-y:auto;padding-right:2px;">
+      <div class="map-pin-list">
         ${
           pins.length === 0
             ? `<div class="card card-cream" style="text-align:center;padding:22px;">此分類目前沒有地標，試著切換分類或點擊地圖釘選新地點！</div>`
@@ -3179,7 +3907,9 @@ function openSettingsModal() {
 function renderAll() {
   updateHeaderMeta();
   updateSmartPackingBadge();
+  renderHomeTab();
   renderItineraryTab();
+  renderPlannerTab();
   renderMapFloatingBar();
   renderMapSidebar();
   renderFlightHotelTab();
@@ -3196,17 +3926,29 @@ function registerServiceWorker() {
 }
 
 function initApp() {
-  // Bottom Nav Tabs
+  // Bottom Nav Tabs (5 core tabs)
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  // Hub Sub-Tabs (機酒 / 食買 / 行李與日語)
+  document.querySelectorAll('.hub-subtab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchHubSub(btn.dataset.hubSub));
   });
 
   // Global SOS Emergency Button
   document.getElementById('globalSosBtn')?.addEventListener('click', activateGlobalSos);
 
-  // Settings & Brand Edit
+  // Settings & Top-Left Brand Logo -> ALWAYS returns to Home & resets scroll to top
   document.getElementById('openSettingsBtn')?.addEventListener('click', openSettingsModal);
-  document.getElementById('brandEditTrigger')?.addEventListener('click', openTripInfoModal);
+  document.getElementById('brandLogoHome')?.addEventListener('click', goHome);
+
+  // Window Resize listener for Leaflet map (Fold 8 fold/unfold + rotation)
+  window.addEventListener('resize', () => {
+    if (ui.activeTab === 'map') {
+      scheduleMapInvalidate(false, 150);
+    }
+  });
 
   // Modal & Big Card Close Handlers
   document.getElementById('modalCloseBtn')?.addEventListener('click', closeModal);
@@ -3224,6 +3966,7 @@ function initApp() {
   });
 
   renderAll();
+  switchTab('home', { scrollTop: false });
   registerServiceWorker();
   syncManager.initIfConfigured();
   loadWeather(ui.selectedWeatherSpot, false);

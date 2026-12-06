@@ -4,7 +4,7 @@
  * Supports Offline-First localStorage + Last-Write-Wins (LWW) Cloud Sync
  */
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const STORAGE_KEY = 'cremgo_fuji_state_v1';
 
 export function generateId(prefix = 'id') {
@@ -1180,7 +1180,342 @@ export function createDemoState() {
       { id: 'pack_20', text: '隨身斜背媽媽包（放護照、濕紙巾與手機）', category: 'wife', checked: false, updatedAt: ts, deleted: false }
     ],
 
-    smartPackingDismissed: [] // 紀錄使用者點擊「忽略」的智慧推薦 ID
+    smartPackingDismissed: [], // 紀錄使用者點擊「忽略」的智慧推薦 ID
+    routePlanner: createDemoRoutePlanner(ts)
+  };
+}
+
+/**
+ * 產生示範「行程預排樹枝圖（Plan A / Plan B）」分支決策資料
+ */
+export function createDemoRoutePlanner(ts = nowIso()) {
+  return {
+    id: 'planner_main',
+    updatedAt: ts,
+    appliedLabel: '晴天絕景 Plan A ＋ Outlet 經典 Plan A',
+    appliedAt: ts,
+    trunkTitle: 'Day 1 主幹出發（共用固定路線）',
+    trunkSubtitle: '羽田取車 → 海老名 SA 補給 → 西松屋買尿布 → 入住河口湖飯店',
+    branches: [
+      {
+        id: 'branch_fuji_weather',
+        afterDay: 1,
+        targetDays: [2, 3],
+        decisionTitle: 'Day 1 結束後・富士山能見度分岔點',
+        decisionSubtitle: '依隔天富士山露臉機率，左右滑動切換「晴天絕景」或「雨天室內」',
+        selectedPlan: 'A',
+        updatedAt: ts,
+        deleted: false,
+        plans: {
+          A: {
+            code: 'Plan A',
+            name: '☀️ 富士山晴天絕景方案',
+            badge: '露臉率 ≥ 50% 首選',
+            downstreamPath: 'Day 2 大石公園＋湯瑪士樂園 → Day 3 富士野生動物園 → 入住御殿場',
+            summary: '趁晴天早起順光拍富士山與逆富士，下午玩湯瑪士樂園，Day 3 開車進富士野生動物園看動物。',
+            items: [
+              {
+                day: 2, time: '09:00', title: '河口湖大石公園（富士山湖景散步＆霜淇淋）', category: '親子景點',
+                address: '山梨県南都留郡富士河口湖町大石2585', mapCode: '161 360 444*25', lat: 35.5227, lng: 138.7455,
+                parking: '免費大型平面停車場（早點到免排隊）',
+                notes: '上午順光拍富士山最清楚！步道全平緩推車超順，自然生活館有乾淨廁所與尿布台。',
+                tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 2, time: '11:30', title: 'ほうとう不動 東戀路店（超人氣餺飥麵）', category: '親子美食',
+                address: '山梨県南都留郡富士河口湖町船津東恋路2458', mapCode: '161 241 667*63', lat: 35.4906, lng: 138.7586,
+                parking: '店旁超大免費停車場',
+                notes: '白色雲朵造型建築超吸睛！11:30 前到免排隊；南瓜蔬菜湯頭清甜超適合分給寶寶吃。',
+                tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 2, time: '14:00', title: '富士急樂園・湯瑪士樂園（Thomas Land）', category: '親子景點',
+                address: '山梨県富士吉田市新西原5-6-1', mapCode: '161 215 113*28', lat: 35.4871, lng: 138.7805,
+                parking: '第一停車場（收費，離湯瑪士園區入口近）',
+                notes: '免費入園可單買湯瑪士設施券！園內育嬰室有獨立哺乳間、70°C 調乳熱水與微波爐。',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 2, time: '17:00', title: '回飯店室內溫水泳池戲水＆溫泉放鬆', category: '住宿休息',
+                address: '山梨県南都留郡富士河口湖町浅川1165-1', mapCode: '161 302 254*12', lat: 35.5122, lng: 138.7745,
+                parking: '飯店免費停車場',
+                notes: '記得幫寶寶穿上防水游泳尿布，游完泳直接在飯店洗烘衣機洗好泳衣超方便。',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 3, time: '09:30', title: '富士野生動物園 Fuji Safari Park', category: '親子景點',
+                address: '静岡県裾野市須山字藤原2255-27', mapCode: '50 383 688*41', lat: 35.2588, lng: 138.8075,
+                parking: '園區免費停車場，也可直接開租來的車進猛獸區！',
+                notes: '自駕直接開進動物區寶寶完全不怕風吹日曬！另外可去互動牧場餵小馬與水豚。',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 3, time: '13:30', title: '時之栖／御殿場高原 親子景觀午餐', category: '親子美食',
+                address: '静岡県御殿場市神山719', mapCode: '50 245 771*82', lat: 35.2494, lng: 138.9183,
+                parking: '大片免費平面停車場',
+                notes: '腹地寬廣好跑跳，餐廳提供兒童椅、兒童餐與乾淨育嬰室。',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 3, time: '15:30', title: '入住御殿場溫泉渡假飯店（富士景觀房）', category: '住宿休息',
+                address: '静岡県御殿場市深沢1312', mapCode: '50 403 335*44', lat: 35.3075, lng: 138.9612,
+                parking: '飯店免費停車場（離 Outlet 只要 3 分鐘）',
+                notes: '位置超近御殿場 Outlet，隔天一早退房直接開門衝戰利品！',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              }
+            ]
+          },
+          B: {
+            code: 'Plan B',
+            name: '🌧️ 雨天／起霧親子室內備案',
+            badge: '全室內推車免淋雨',
+            downstreamPath: 'Day 2 音樂盒之森＋BELL 商場＋飯店泳池 → Day 3 LaLaport 沼津阿卡將 → 御殿場',
+            summary: '下雨或大霧看不到富士山時秒切換！全程室內景點、大型商場育嬰室與飯店溫水泳池，爸媽小孩都輕鬆。',
+            items: [
+              {
+                day: 2, time: '09:30', title: '河口湖音樂盒之森美術館（室內音樂廳＆童話莊園）', category: '親子景點',
+                address: '山梨県南都留郡富士河口湖町河口3077-20', mapCode: '161 332 456*81', lat: 35.5218, lng: 138.7652,
+                parking: '免費大型停車場',
+                notes: '室內大型自動演奏管風琴＋沙畫表演，下雨撐傘短距離移動即可，有尿布台與乾淨洗手間。',
+                tags: { nursingRoom: true, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 2, time: '12:00', title: '甲州ほうとう小作 河口湖店（榻榻米避雨吃熱湯）', category: '親子美食',
+                address: '山梨県南都留郡富士河口湖町船津1638-1', mapCode: '161 242 548*40', lat: 35.4959, lng: 138.7615,
+                parking: '店前免費平面停車場',
+                notes: '寬敞榻榻米區讓寶寶脫鞋放風，熱呼呼南瓜餺飥麵超暖胃！',
+                tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 2, time: '14:30', title: '河口湖 BELL 購物中心＋OGINO 超市買草莓', category: '母嬰採買',
+                address: '山梨県南都留郡富士河口湖町船津2986', mapCode: '161 241 885*66', lat: 35.4932, lng: 138.7589,
+                parking: '免費大型停車場',
+                notes: '全室內採買藥妝、童裝與日本草莓，2F 設有育嬰室與調乳熱水。',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 2, time: '16:30', title: '提早回飯店玩室內溫水泳池＆貸切溫泉', category: '住宿休息',
+                address: '山梨県南都留郡富士河口湖町浅川1165-1', mapCode: '161 302 254*12', lat: 35.5122, lng: 138.7745,
+                parking: '飯店免費停車場',
+                notes: '雨天最棒的享受就是直接在溫暖室內泳池戲水＋泡貸切風呂！',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 3, time: '10:00', title: 'LaLaport 沼津＆3F 阿卡將本舖（全室內親子天堂）', category: '母嬰採買',
+                address: '静岡県沼津市東椎路字東荒301-3', mapCode: '50 021 384*12', lat: 35.1157, lng: 138.8394,
+                parking: '商場大型立體免費／折抵停車場（下雨不淋濕）',
+                notes: '頂級五星育嬰室＋阿卡將本舖＋室內兒童遊戲區，吃逛買一次搞定！',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 3, time: '16:00', title: '入住御殿場溫泉渡假飯店（泡木之花之湯）', category: '住宿休息',
+                address: '静岡県御殿場市深沢1312', mapCode: '50 403 335*44', lat: 35.3075, lng: 138.9612,
+                parking: '飯店免費停車場',
+                notes: '輕鬆入住休息，準備隔天採買或看放晴後的富士山！',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              }
+            ]
+          }
+        }
+      },
+      {
+        id: 'branch_final_days',
+        afterDay: 3,
+        targetDays: [4, 5],
+        decisionTitle: 'Day 3 結束後・採買衝刺 vs 悠閒放電分岔點',
+        decisionSubtitle: '決定後兩天是「御殿場 Outlet 大採買」或「山中湖悠閒放風早到機場」',
+        selectedPlan: 'A',
+        updatedAt: ts,
+        deleted: false,
+        plans: {
+          A: {
+            code: 'Plan A',
+            name: '🛍️ 御殿場 Outlet＋忍野八海經典線',
+            badge: '採買＋經典必去',
+            downstreamPath: 'Day 4 御殿場 Outlet＋山中湖白鳥濱 → Day 5 忍野八海＋足柄 SA → 羽田還車',
+            summary: '一早開門逛御殿場 Premium Outlets，傍晚看天鵝夕陽，Day 5 順遊忍野八海再從容返台。',
+            items: [
+              {
+                day: 4, time: '10:00', title: '御殿場 Premium Outlets（夫妻輪流逛＋兒童遊戲區）', category: '逛街採買',
+                address: '静岡県御殿場市深沢1312', mapCode: '50 403 275*17', lat: 35.3073, lng: 138.9628,
+                parking: '場內超大免費停車場（建議停 P4 或 Hill Side）',
+                notes: 'Hill Side 區有超新育嬰室、70°C 調乳機、兒童小樂園與富士山景！服務台可免費借推車。',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 4, time: '12:30', title: 'ITADAKI TERRACE 美食廣場（看富士山吃飯）', category: '親子美食',
+                address: '御殿場 Premium Outlets Hill Side 區域', mapCode: '50 403 275*17', lat: 35.3082, lng: 138.9648,
+                parking: 'Outlet 免費停車場',
+                notes: '設有專屬親子矮桌區、大量兒童餐椅、洗手台與旁邊就是育嬰室。',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 4, time: '16:00', title: '山中湖白鳥濱（餵天鵝＆看夕陽富士山）', category: '親子景點',
+                address: '山梨県南都留郡山中湖村平野', mapCode: '161 131 446*33', lat: 35.4243, lng: 138.8986,
+                parking: '湖畔免費停車空地',
+                notes: '小朋友超愛看大白鳥！湖邊風大，下車前記得幫寶寶套上防風外套與帽子。',
+                tags: { nursingRoom: false, hotWater70: false, diaperTable: false, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 5, time: '09:30', title: '忍野八海輕鬆散步＆買富士山伴手禮', category: '親子景點',
+                address: '山梨県南都留郡忍野村忍草', mapCode: '161 163 724*58', lat: 35.4601, lng: 138.8329,
+                parking: '周邊收費停車場（約 ¥300/次）',
+                notes: '早上人潮較少、泉水清澈見底可以看到大鯉魚；小橋略窄推車慢行即可。',
+                tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: false }
+              },
+              {
+                day: 5, time: '12:00', title: '足柄休息站（EXPASA 足柄 上行）午餐＆最後補貨', category: '休息補給',
+                address: '静岡県駿東郡小山町桑木603-18', mapCode: '50 498 511*22', lat: 35.3257, lng: 138.9834,
+                parking: '高速休息站免費大停車場',
+                notes: '返程往羽田必停！設備新穎，有獨立哺乳室、70°C 熱水與小小孩放風區。',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 5, time: '14:45', title: '加滿 Regular 油還車 → 羽田 T3 報到搭機', category: '自駕交通',
+                address: '羽田機場租車還車點 → 第三航廈', mapCode: '3 116 584*55', lat: 35.5446, lng: 139.7671,
+                parking: '還車門市免費接駁車直達 T3 出境層',
+                notes: '保留最後一次加油收據給門市確認；T3 4F 有哺乳室與尿布台，起飛前先換好尿布！',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              }
+            ]
+          },
+          B: {
+            code: 'Plan B',
+            name: '🦢 山中湖慢活放電＋羽田從容返台線',
+            badge: '小孩放電・不趕車',
+            downstreamPath: 'Day 4 山中湖白鳥號遊船＋花之都公園 → Day 5 提早還車逛羽田江戶小路',
+            summary: '適合小孩體力滿滿或想放慢腳步！搭超可愛白鳥號遊船看富士山，Day 5 睡飽直奔羽田吃飯免塞車。',
+            items: [
+              {
+                day: 4, time: '10:00', title: '山中湖「白鳥之湖號」觀光遊船', category: '親子景點',
+                address: '山梨県南都留郡山中湖村旭日丘506', mapCode: '161 070 434*15', lat: 35.4114, lng: 138.8672,
+                parking: '碼頭免費大型停車場',
+                notes: '船艙內有兒童專屬駕駛座與木質球池風座位，小朋友搭 25 分鐘超開心！',
+                tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 4, time: '12:30', title: '山中湖畔森之驛＆親子午餐', category: '親子美食',
+                address: '山梨県南都留郡山中湖村旭日丘506-296', mapCode: '161 070 434*15', lat: 35.4119, lng: 138.8661,
+                parking: '免費平面停車場',
+                notes: '乾淨明亮、備有尿布台與好推車動線，買山中湖限定富士山土產。',
+                tags: { nursingRoom: true, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 4, time: '14:30', title: '山中湖花之都公園（超大草皮跑跳放風）', category: '親子景點',
+                address: '山梨県南都留郡山中湖村山中1650', mapCode: '161 101 236*52', lat: 35.4368, lng: 138.8473,
+                parking: '收費平面停車場（¥300）',
+                notes: '推車非常好推、還有室內全天候溫室花房，讓寶寶盡情放電上車秒睡！',
+                tags: { nursingRoom: true, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 5, time: '10:30', title: 'EXPASA 足柄休息站（早午餐＋最後伴手禮）', category: '休息補給',
+                address: '静岡県駿東郡小山町桑木603-18', mapCode: '50 498 511*22', lat: 35.3257, lng: 138.9834,
+                parking: '高速休息站免費大停車場',
+                notes: '避開午後東名高速塞車潮，輕鬆餵奶換尿布。',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 5, time: '13:30', title: '提早還車 → 羽田 T3 江戶小路吃拉麵＋展望台看飛機', category: '自駕交通',
+                address: '羽田機場第三航廈 4F 江戶小路＆5F 展望台', mapCode: '3 116 584*55', lat: 35.5446, lng: 139.7671,
+                parking: '還車門市免費接駁車直達 T3',
+                notes: '早到機場超從容！帶小孩去 5F 看飛機起降放電，上飛機更好睡。',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  };
+}
+
+export function createEmptyRoutePlanner(ts = nowIso()) {
+  return {
+    id: 'planner_main',
+    updatedAt: ts,
+    appliedLabel: '自訂路線',
+    appliedAt: '',
+    trunkTitle: 'Day 1 主幹出發',
+    trunkSubtitle: '點擊下方新增分支節點，自由規劃晴天 Plan A 與雨天 Plan B！',
+    branches: []
+  };
+}
+
+/**
+ * 將目前預排樹枝圖選中的 Plan A / Plan B 一鍵套用到正式行程
+ */
+export function applyRoutePlannerToItinerary(state) {
+  const planner = state.routePlanner;
+  if (!planner || !Array.isArray(planner.branches)) return { updatedDays: [], addedCount: 0 };
+
+  const activeBranches = planner.branches
+    .filter((b) => !b.deleted)
+    .sort((a, b) => (Number(a.afterDay) || 0) - (Number(b.afterDay) || 0));
+
+  if (activeBranches.length === 0) return { updatedDays: [], addedCount: 0 };
+
+  const ts = nowIso();
+  const affectedDays = new Set();
+  const newItems = [];
+  const labelParts = [];
+
+  for (const br of activeBranches) {
+    const planKey = br.selectedPlan === 'B' ? 'B' : 'A';
+    const chosen = br.plans?.[planKey];
+    if (!chosen) continue;
+
+    labelParts.push(`${chosen.name.replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, '').slice(0, 10)} (${chosen.code})`);
+
+    const days = Array.isArray(br.targetDays) ? br.targetDays.map(Number) : [];
+    days.forEach((d) => affectedDays.add(d));
+
+    const planItems = Array.isArray(chosen.items) ? chosen.items : [];
+    planItems.forEach((it) => {
+      const dayNum = Number(it.day) || days[0] || (Number(br.afterDay) + 1);
+      affectedDays.add(dayNum);
+      newItems.push({
+        id: generateId('itin'),
+        day: dayNum,
+        time: it.time || '10:00',
+        title: it.title || '未命名行程',
+        category: it.category || '親子景點',
+        address: it.address || '',
+        mapCode: it.mapCode || '',
+        lat: typeof it.lat === 'number' ? it.lat : undefined,
+        lng: typeof it.lng === 'number' ? it.lng : undefined,
+        parking: it.parking || '',
+        notes: it.notes || '',
+        tags: {
+          nursingRoom: !!it.tags?.nursingRoom,
+          hotWater70: !!it.tags?.hotWater70,
+          diaperTable: !!it.tags?.diaperTable,
+          cleanToilet: !!it.tags?.cleanToilet,
+          strollerFriendly: !!it.tags?.strollerFriendly
+        },
+        visited: false,
+        updatedAt: ts,
+        deleted: false
+      });
+    });
+  }
+
+  // 軟刪除受影響天數的舊行程，確保 Firebase LWW 雙端同步一致
+  (state.itinerary || []).forEach((item) => {
+    if (!item.deleted && affectedDays.has(Number(item.day))) {
+      item.deleted = true;
+      item.updatedAt = ts;
+    }
+  });
+
+  state.itinerary.push(...newItems);
+  planner.appliedLabel = labelParts.join(' ＋ ') || '已套用預排路線';
+  planner.appliedAt = ts;
+  planner.updatedAt = ts;
+
+  return {
+    updatedDays: Array.from(affectedDays).sort((a, b) => a - b),
+    addedCount: newItems.length,
+    appliedLabel: planner.appliedLabel
   };
 }
 
@@ -1299,7 +1634,8 @@ export function createEmptyState() {
       { id: generateId('pack'), text: '全家人護照正本', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false },
       { id: generateId('pack'), text: '台灣汽車駕照正本＋日文譯本', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false }
     ],
-    smartPackingDismissed: []
+    smartPackingDismissed: [],
+    routePlanner: createEmptyRoutePlanner(ts)
   };
 }
 
@@ -1363,6 +1699,11 @@ export function normalizeState(raw) {
   }
   if (!Array.isArray(s.smartPackingDismissed)) s.smartPackingDismissed = [];
   if (typeof s.exchangeRate !== 'number' || Number.isNaN(s.exchangeRate)) s.exchangeRate = 0.215;
+
+  // 升級相容：若舊版資料沒有 routePlanner，自動補入示範預排分支（若是示範資料）或空白預排
+  if (!s.routePlanner || typeof s.routePlanner !== 'object' || !Array.isArray(s.routePlanner.branches)) {
+    s.routePlanner = s.isDemo ? createDemoRoutePlanner(s.updatedAt || nowIso()) : createEmptyRoutePlanner(s.updatedAt || nowIso());
+  }
   return s;
 }
 
@@ -1414,6 +1755,12 @@ export function mergeStatesLWW(localState, remoteState) {
     ...(remote.smartPackingDismissed || [])
   ]);
 
+  const newerPlanner = pickNewer(local.routePlanner, remote.routePlanner);
+  const mergedRoutePlanner = {
+    ...newerPlanner,
+    branches: mergeArrayLWW(local.routePlanner?.branches || [], remote.routePlanner?.branches || [])
+  };
+
   return normalizeState({
     schemaVersion: SCHEMA_VERSION,
     isDemo: newerTop.isDemo,
@@ -1427,7 +1774,8 @@ export function mergeStatesLWW(localState, remoteState) {
     shoppingPlaces: mergeArrayLWW(local.shoppingPlaces, remote.shoppingPlaces),
     shoppingList: mergeArrayLWW(local.shoppingList, remote.shoppingList),
     packingList: mergeArrayLWW(local.packingList, remote.packingList),
-    smartPackingDismissed: Array.from(dismissedSet)
+    smartPackingDismissed: Array.from(dismissedSet),
+    routePlanner: mergedRoutePlanner
   });
 }
 

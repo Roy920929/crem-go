@@ -31,7 +31,7 @@
   <!-- Top Header Bar -->
   <header class="app-header" id="appHeader">
     <div class="header-inner">
-      <div class="brand-group" id="brandEditTrigger" title="點擊編輯旅程名稱與日期">
+      <button type="button" class="brand-group" id="brandLogoHome" title="回到主頁（Home）" aria-label="CREM Go! 回到主頁">
         <span class="brand-logo" aria-hidden="true"><img src="./icon.png" alt="CREM Go!" class="brand-logo-img" /></span>
         <div class="brand-text">
           <div class="brand-title-row">
@@ -40,7 +40,7 @@
           </div>
           <p class="brand-trip-meta" id="headerTripMeta">日本富士山 5 天 4 夜親子自駕</p>
         </div>
-      </div>
+      </button>
 
       <div class="header-actions">
         <!-- Global Persistent SOS Emergency Button -->
@@ -60,61 +60,79 @@
     </div>
   </header>
 
-  <!-- Main Content Area (5 Core Tabs) -->
+  <!-- Main Content Area (5 Clean Core Tabs) -->
   <main class="app-main" id="appMain">
-    <!-- TAB 1: 行程 (Itinerary, Weather & Self-Drive) -->
-    <section class="tab-panel active" id="tab-itinerary" data-tab="itinerary" aria-label="行程與天氣自駕">
+    <!-- TAB 1: 主頁 (Home Overview Dashboard) -->
+    <section class="tab-panel active" id="tab-home" data-tab="home" aria-label="主頁總覽">
+      <div id="homeRoot"></div>
+    </section>
+
+    <!-- TAB 2: 行程 (Ultra-Clean Minimalist Daily Timeline) -->
+    <section class="tab-panel" id="tab-itinerary" data-tab="itinerary" aria-label="正式每日行程">
       <div id="itineraryRoot"></div>
     </section>
 
-    <!-- TAB 2: 地圖 (Interactive Map & SOS Finder) -->
+    <!-- TAB 3: 預排 (Branching Route Tree + Swipe Plan A / Plan B) -->
+    <section class="tab-panel" id="tab-planner" data-tab="planner" aria-label="行程預排樹枝圖">
+      <div id="plannerRoot"></div>
+    </section>
+
+    <!-- TAB 4: 地圖 (Interactive Map & SOS Finder — Overflow-Proof) -->
     <section class="tab-panel" id="tab-map" data-tab="map" aria-label="互動地圖與育嬰室救急">
       <div class="fold-grid fold-grid-map">
-        <div class="map-sidebar" id="mapSidebarRoot"></div>
-        <div class="map-canvas-wrap">
-          <div class="map-floating-bar" id="mapFloatingBar"></div>
-          <div id="leafletMap" class="leaflet-map-container" aria-label="富士山互動地圖"></div>
+        <div class="map-canvas-column">
+          <div class="map-toolbar" id="mapFloatingBar"></div>
+          <div class="map-canvas-wrap">
+            <div id="leafletMap" class="leaflet-map-container" aria-label="富士山互動地圖"></div>
+          </div>
         </div>
+        <div class="map-sidebar" id="mapSidebarRoot"></div>
       </div>
     </section>
 
-    <!-- TAB 3: 機酒 (Flights, Airport Transfer & Hotels) -->
-    <section class="tab-panel" id="tab-flight-hotel" data-tab="flight-hotel" aria-label="航班、機場接送與住宿">
-      <div id="flightHotelRoot"></div>
-    </section>
-
-    <!-- TAB 4: 食買 (Family Dining, Outlets & Baby Shopping) -->
-    <section class="tab-panel" id="tab-food-shop" data-tab="food-shop" aria-label="親子美食與母嬰採買">
-      <div id="foodShopRoot"></div>
-    </section>
-
-    <!-- TAB 5: 準備 (Smart Packing, Tips & Japanese Finger Cards) -->
-    <section class="tab-panel" id="tab-prepare" data-tab="prepare" aria-label="智慧行李清單與手指日語卡">
-      <div id="prepareRoot"></div>
+    <!-- TAB 5: 管家 (Hub with Sub-Tabs: 機酒 / 食買 / 行李與日語) -->
+    <section class="tab-panel" id="tab-hub" data-tab="hub" aria-label="旅途管家">
+      <div class="hub-subtabs" id="hubSubtabs" role="tablist" aria-label="管家子分頁">
+        <button type="button" class="hub-subtab-btn active" data-hub-sub="flight-hotel" role="tab">✈️ 機酒與接送</button>
+        <button type="button" class="hub-subtab-btn" data-hub-sub="food-shop" role="tab">🍽️ 食買與清單</button>
+        <button type="button" class="hub-subtab-btn" data-hub-sub="prepare" role="tab">
+          🎒 行李與日語
+          <span class="subtab-badge hidden" id="smartSubtabBadge">0</span>
+        </button>
+      </div>
+      <div class="hub-subpanel active" id="sub-flight-hotel" data-hub-panel="flight-hotel">
+        <div id="flightHotelRoot"></div>
+      </div>
+      <div class="hub-subpanel" id="sub-food-shop" data-hub-panel="food-shop">
+        <div id="foodShopRoot"></div>
+      </div>
+      <div class="hub-subpanel" id="sub-prepare" data-hub-panel="prepare">
+        <div id="prepareRoot"></div>
+      </div>
     </section>
   </main>
 
   <!-- Fixed Bottom 5-Tab Navigation Bar -->
   <nav class="bottom-nav" id="bottomNav" aria-label="主分頁導覽列">
-    <button type="button" class="nav-item active" data-tab="itinerary">
+    <button type="button" class="nav-item active" data-tab="home">
+      <span class="nav-icon">🏠</span>
+      <span class="nav-text">主頁</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="itinerary">
       <span class="nav-icon">🗓️</span>
       <span class="nav-text">行程</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="planner">
+      <span class="nav-icon">🌿</span>
+      <span class="nav-text">預排</span>
     </button>
     <button type="button" class="nav-item" data-tab="map">
       <span class="nav-icon">🗺️</span>
       <span class="nav-text">地圖</span>
     </button>
-    <button type="button" class="nav-item" data-tab="flight-hotel">
-      <span class="nav-icon">✈️</span>
-      <span class="nav-text">機酒</span>
-    </button>
-    <button type="button" class="nav-item" data-tab="food-shop">
-      <span class="nav-icon">🛍️</span>
-      <span class="nav-text">食買</span>
-    </button>
-    <button type="button" class="nav-item" data-tab="prepare">
-      <span class="nav-icon">🎒</span>
-      <span class="nav-text">準備</span>
+    <button type="button" class="nav-item" data-tab="hub">
+      <span class="nav-icon">🧳</span>
+      <span class="nav-text">管家</span>
       <span class="nav-badge hidden" id="smartSuggestBadge">0</span>
     </button>
   </nav>

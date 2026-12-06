@@ -58,6 +58,9 @@
 html, body {
   margin: 0;
   padding: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
   background-color: var(--bg-page);
   color: var(--text-main);
   font-family: var(--font-round);
@@ -120,6 +123,7 @@ a {
   align-items: center;
   gap: 9px;
   min-width: 0;
+  text-align: left;
   cursor: pointer;
   padding: 4px 6px;
   border-radius: var(--radius-md);
@@ -284,13 +288,18 @@ a {
    Main Container & Tab Panels
    ========================================================================== */
 .app-main {
+  width: 100%;
   max-width: 1360px;
   margin: 0 auto;
-  padding: 14px calc(14px + var(--safe-right)) calc(var(--nav-h) + var(--safe-bottom) + 26px) calc(14px + var(--safe-left));
+  overflow-x: hidden;
+  padding: 14px calc(14px + var(--safe-right)) calc(var(--nav-h) + var(--safe-bottom) + 28px) calc(14px + var(--safe-left));
 }
 
 .tab-panel {
   display: none;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .tab-panel.active {
@@ -306,9 +315,11 @@ a {
 /* Fold 8 Unfolded Dual-Column System (Default single col on phone) */
 .fold-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+  width: 100%;
+  max-width: 100%;
 }
 
 .fold-col {
@@ -316,6 +327,7 @@ a {
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+  max-width: 100%;
 }
 
 /* ==========================================================================
@@ -894,37 +906,436 @@ a {
 }
 
 /* ==========================================================================
-   TAB 2: Interactive Map & SOS Finder
+   TAB 4: Interactive Map & SOS Finder (Overflow-Proof & Safe Responsive Height)
    ========================================================================== */
+.fold-grid-map {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.map-canvas-column,
+.map-sidebar {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.map-toolbar {
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+
+.map-toolbar .btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.25;
+}
+
 .map-canvas-wrap {
   position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   border-radius: var(--radius-xl);
   overflow: hidden;
+  z-index: 1;
+  isolation: isolate;
   border: 1.5px solid var(--border-soft);
   box-shadow: var(--shadow-card);
   background: #E8E3D9;
 }
 
-.leaflet-map-container {
+.leaflet-map-container,
+.map-canvas-wrap iframe,
+.map-canvas-wrap svg {
   width: 100%;
-  height: 410px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.leaflet-map-container {
+  height: clamp(280px, 48dvh, 460px);
   z-index: 1;
 }
 
-.map-floating-bar {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  right: 10px;
-  z-index: 450;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  pointer-events: none;
+.map-sidebar .scroll-pills {
+  width: 100%;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
 }
 
-.map-floating-bar > * {
-  pointer-events: auto;
+.map-pin-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* ==========================================================================
+   HOME OVERVIEW, MINIMAL ITINERARY, BRANCHING TREE PLANNER & HUB SUBTABS
+   ========================================================================== */
+.home-preview-card {
+  cursor: pointer;
+  transition: transform 0.14s, border-color 0.15s;
+}
+.home-preview-card:active {
+  transform: scale(0.99);
+}
+
+.preview-stop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  background: var(--bg-page);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-soft);
+}
+
+.home-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.home-kpi-tile {
+  background: var(--bg-page);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.home-kpi-tile:hover {
+  border-color: var(--coral);
+  background: #FFFFFF;
+}
+
+/* Minimalist Itinerary Top Strip & Timeline */
+.itin-slim-bar {
+  background: var(--bg-card);
+  border-radius: var(--radius-xl);
+  padding: 12px 14px;
+  box-shadow: var(--shadow-card);
+  border: 1px solid var(--border-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.itin-route-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.itin-timeline-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-left: 18px;
+}
+
+.itin-timeline-list::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 18px;
+  bottom: 18px;
+  width: 3px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, var(--coral) 0%, var(--sage) 100%);
+  opacity: 0.45;
+}
+
+.itin-timeline-item {
+  position: relative;
+}
+
+.itin-timeline-item::before {
+  content: '';
+  position: absolute;
+  left: -17px;
+  top: 22px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--coral);
+  border: 2.5px solid var(--bg-page);
+  box-shadow: 0 0 0 2px rgba(232, 146, 124, 0.35);
+}
+
+.itin-timeline-item.is-visited::before {
+  background: var(--sage);
+  box-shadow: 0 0 0 2px rgba(127, 166, 138, 0.35);
+}
+
+/* Branching Tree Planner (Notebook Rounded Style) */
+.tree-board {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+  max-width: 100%;
+}
+
+.tree-root-card {
+  background: linear-gradient(135deg, #FFFFFF 0%, #FAF3E8 100%);
+  border: 2px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  padding: 15px 16px;
+  box-shadow: var(--shadow-card);
+  position: relative;
+}
+
+.tree-stem-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 30px;
+}
+
+.tree-stem-line {
+  width: 4px;
+  flex: 1;
+  border-radius: 4px;
+  background: var(--coral);
+  opacity: 0.7;
+}
+
+.tree-branch-section {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+}
+
+.tree-decision-node {
+  background: var(--bg-card);
+  border: 2px solid var(--coral);
+  border-radius: var(--radius-xl);
+  padding: 13px 15px;
+  box-shadow: var(--shadow-card);
+}
+
+.tree-fork-svg-wrap {
+  width: 100%;
+  max-width: 100%;
+  height: 54px;
+  overflow: visible;
+}
+
+.tree-fork-svg {
+  width: 100%;
+  height: 54px;
+  display: block;
+}
+
+.fork-path {
+  fill: none;
+  stroke: #D8CCBC;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-dasharray: 6 6;
+  transition: stroke 0.25s, stroke-width 0.25s, opacity 0.25s;
+}
+
+.fork-path.active-a {
+  stroke: var(--coral);
+  stroke-width: 5;
+  stroke-dasharray: none;
+}
+
+.fork-path.active-b {
+  stroke: var(--sage);
+  stroke-width: 5;
+  stroke-dasharray: none;
+}
+
+.plan-pill-switcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.plan-tab-pill {
+  padding: 10px 10px;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--border-soft);
+  background: var(--bg-card);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: all 0.18s ease;
+}
+
+.plan-tab-pill.active-a {
+  background: var(--coral-soft);
+  border-color: var(--coral);
+  box-shadow: 0 4px 12px rgba(232, 146, 124, 0.22);
+}
+
+.plan-tab-pill.active-b {
+  background: var(--sage-soft);
+  border-color: var(--sage);
+  box-shadow: 0 4px 12px rgba(127, 166, 138, 0.22);
+}
+
+.plan-swipe-stage {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.plan-swipe-track {
+  display: flex;
+  width: 200%;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.plan-swipe-track.dragging {
+  transition: none;
+}
+
+.plan-swipe-slide {
+  width: 50%;
+  flex-shrink: 0;
+  padding: 2px;
+}
+
+.plan-detail-card {
+  background: var(--bg-card);
+  border-radius: var(--radius-xl);
+  padding: 15px;
+  border: 2px solid var(--border-soft);
+  box-shadow: var(--shadow-card);
+}
+
+.plan-detail-card.is-plan-a {
+  border-color: rgba(232, 146, 124, 0.7);
+}
+
+.plan-detail-card.is-plan-b {
+  border-color: rgba(127, 166, 138, 0.75);
+}
+
+.downstream-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  background: var(--bg-page);
+  margin: 10px 0;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.swipe-hint-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-sub);
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-soft);
+}
+
+.planner-apply-bar {
+  background: linear-gradient(135deg, #FFF7F4 0%, #EFF6F1 100%);
+  border: 2px solid var(--sage);
+  border-radius: var(--radius-xl);
+  padding: 15px 16px;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Hub Sub-Tab Bar (Tab 5: 管家) */
+.hub-subtabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  background: var(--bg-cream);
+  padding: 5px;
+  border-radius: var(--radius-lg);
+  margin-bottom: 14px;
+  border: 1px solid var(--border-soft);
+}
+
+.hub-subtab-btn {
+  position: relative;
+  min-height: 40px;
+  padding: 7px 8px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-sub);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: all 0.16s;
+}
+
+.hub-subtab-btn.active {
+  background: var(--bg-card);
+  color: var(--coral-deep);
+  box-shadow: 0 2px 8px rgba(74, 63, 53, 0.08);
+}
+
+.subtab-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--coral);
+  color: #FFFFFF;
+  font-size: 10.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hub-subpanel {
+  display: none;
+}
+
+.hub-subpanel.active {
+  display: block;
+  animation: fadeInTab 0.16s ease-out;
 }
 
 .map-pin-card {
@@ -1537,18 +1948,32 @@ textarea.form-control {
   }
 
   .fold-grid-map {
-    grid-template-columns: minmax(340px, 40%) minmax(0, 60%);
+    grid-template-columns: minmax(320px, 40%) minmax(0, 60%);
     align-items: start;
   }
 
-  .fold-grid-map .map-canvas-wrap {
+  .fold-grid-map .map-sidebar {
+    order: 1;
+  }
+
+  .fold-grid-map .map-canvas-column {
+    order: 2;
     position: sticky;
     top: calc(var(--header-h) + var(--safe-top) + 14px);
   }
 
   .fold-grid-map .leaflet-map-container {
-    height: calc(100vh - var(--header-h) - var(--nav-h) - 54px);
-    min-height: 540px;
+    height: clamp(360px, calc(100dvh - var(--header-h) - var(--nav-h) - 165px - var(--safe-bottom)), 640px);
+  }
+
+  .fold-grid-itin {
+    grid-template-columns: minmax(260px, 310px) minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .fold-grid-itin .itin-slim-bar {
+    position: sticky;
+    top: calc(var(--header-h) + var(--safe-top) + 14px);
   }
 
   .modal-backdrop {
