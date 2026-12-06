@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+  <title>CREM Go!</title>
+  <meta name="description" content="CREM Go! — 專為日本富士山親子自駕旅遊設計的跨裝置旅遊應用程式（iPhone PWA + Galaxy Z Fold 8 Android APK）" />
+
+  <!-- PWA & iOS Safari Full-Screen Meta -->
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#FAF6F0" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="CREM Go!" />
+  <link rel="icon" type="image/png" href="./icon.png" />
+  <link rel="apple-touch-icon" href="./icon.png" />
+
+  <!-- Google Fonts: Zen Maru Gothic & M PLUS Rounded 1c -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700;800&family=Zen+Maru+Gothic:wght@400;500;700;900&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet Interactive Map (No API Key Required) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <!-- App Styles -->
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- Top Header Bar -->
+  <header class="app-header" id="appHeader">
+    <div class="header-inner">
+      <div class="brand-group" id="brandEditTrigger" title="點擊編輯旅程名稱與日期">
+        <span class="brand-logo" aria-hidden="true"><img src="./icon.png" alt="CREM Go!" class="brand-logo-img" /></span>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1 class="brand-name">CREM Go!</h1>
+            <span class="brand-sub">富士山親子自駕</span>
+          </div>
+          <p class="brand-trip-meta" id="headerTripMeta">日本富士山 5 天 4 夜親子自駕</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <!-- Global Persistent SOS Emergency Button -->
+        <button type="button" class="btn-sos-global" id="globalSosBtn" aria-label="急找育嬰室、熱水、廁所">
+          <span class="sos-icon">🆘</span>
+          <span class="sos-text-full">急找育嬰室 / 熱水 / 廁所</span>
+          <span class="sos-text-short">急找育嬰室</span>
+        </button>
+
+        <!-- Sync Status Pill & Settings Trigger -->
+        <button type="button" class="sync-pill" id="openSettingsBtn" aria-label="同步與設定">
+          <span class="sync-dot status-local" id="syncDot"></span>
+          <span class="sync-label" id="syncLabel">本機模式</span>
+          <span class="sync-gear" aria-hidden="true">⚙️</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content Area (5 Core Tabs) -->
+  <main class="app-main" id="appMain">
+    <!-- TAB 1: 行程 (Itinerary, Weather & Self-Drive) -->
+    <section class="tab-panel active" id="tab-itinerary" data-tab="itinerary" aria-label="行程與天氣自駕">
+      <div id="itineraryRoot"></div>
+    </section>
+
+    <!-- TAB 2: 地圖 (Interactive Map & SOS Finder) -->
+    <section class="tab-panel" id="tab-map" data-tab="map" aria-label="互動地圖與育嬰室救急">
+      <div class="fold-grid fold-grid-map">
+        <div class="map-sidebar" id="mapSidebarRoot"></div>
+        <div class="map-canvas-wrap">
+          <div class="map-floating-bar" id="mapFloatingBar"></div>
+          <div id="leafletMap" class="leaflet-map-container" aria-label="富士山互動地圖"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: 機酒 (Flights, Airport Transfer & Hotels) -->
+    <section class="tab-panel" id="tab-flight-hotel" data-tab="flight-hotel" aria-label="航班、機場接送與住宿">
+      <div id="flightHotelRoot"></div>
+    </section>
+
+    <!-- TAB 4: 食買 (Family Dining, Outlets & Baby Shopping) -->
+    <section class="tab-panel" id="tab-food-shop" data-tab="food-shop" aria-label="親子美食與母嬰採買">
+      <div id="foodShopRoot"></div>
+    </section>
+
+    <!-- TAB 5: 準備 (Smart Packing, Tips & Japanese Finger Cards) -->
+    <section class="tab-panel" id="tab-prepare" data-tab="prepare" aria-label="智慧行李清單與手指日語卡">
+      <div id="prepareRoot"></div>
+    </section>
+  </main>
+
+  <!-- Fixed Bottom 5-Tab Navigation Bar -->
+  <nav class="bottom-nav" id="bottomNav" aria-label="主分頁導覽列">
+    <button type="button" class="nav-item active" data-tab="itinerary">
+      <span class="nav-icon">🗓️</span>
+      <span class="nav-text">行程</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="map">
+      <span class="nav-icon">🗺️</span>
+      <span class="nav-text">地圖</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="flight-hotel">
+      <span class="nav-icon">✈️</span>
+      <span class="nav-text">機酒</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="food-shop">
+      <span class="nav-icon">🛍️</span>
+      <span class="nav-text">食買</span>
+    </button>
+    <button type="button" class="nav-item" data-tab="prepare">
+      <span class="nav-icon">🎒</span>
+      <span class="nav-text">準備</span>
+      <span class="nav-badge hidden" id="smartSuggestBadge">0</span>
+    </button>
+  </nav>
+
+  <!-- Generic Form / Detail Modal -->
+  <div class="modal-backdrop hidden" id="modalBackdrop" role="dialog" aria-modal="true">
+    <div class="modal-sheet" id="modalSheet">
+      <div class="modal-header">
+        <h2 class="modal-title" id="modalTitle">標題</h2>
+        <button type="button" class="modal-close-btn" id="modalCloseBtn" aria-label="關閉">✕</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- Full-Screen Big-Text Card Modal (Driver Card / Japanese Finger Cards) -->
+  <div class="bigcard-backdrop hidden" id="bigCardBackdrop" role="dialog" aria-modal="true">
+    <div class="bigcard-sheet" id="bigCardSheet">
+      <div class="bigcard-top">
+        <span class="bigcard-badge" id="bigCardBadge">大字卡</span>
+        <button type="button" class="bigcard-close" id="bigCardCloseBtn">✕ 關閉</button>
+      </div>
+      <div class="bigcard-content" id="bigCardContent"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <!-- Main App ES Module -->
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

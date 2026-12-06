@@ -1,0 +1,23 @@
+{
+  "appId": "com.crem.go",
+  "appName": "CREM Go!",
+  "webDir": "docs",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#FAF6F0",
+    "captureInput": true,
+    "webContentsDebuggingEnabled": true
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "backgroundColor": "#FAF6F0",
+      "showSpinner": false
+    }
+  }
+}

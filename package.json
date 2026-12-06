@@ -1,0 +1,22 @@
+{
+  "name": "crem-go-fuji-family-trip",
+  "version": "1.0.0",
+  "description": "CREM Go! — 日本富士山親子自駕跨裝置旅遊應用程式（iPhone PWA + Galaxy Z Fold 8 Android APK）",
+  "private": true,
+  "scripts": {
+    "dev": "npx serve docs -l 8080",
+    "cap:add:android": "npx cap add android",
+    "cap:sync": "npx cap sync android",
+    "cap:copy": "npx cap copy android",
+    "cap:open": "npx cap open android",
+    "apk:debug": "npx cap sync android && cd android && ./gradlew assembleDebug",
+    "apk:release": "npx cap sync android && cd android && ./gradlew assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  }
+}
