@@ -263,6 +263,13 @@ export class CloudSyncManager {
     try {
       const normalized = normalizeState(state);
       const activeBranches = (normalized.routePlanner?.branches || []).filter((b) => !b.deleted);
+      const activeHotels = (normalized.accommodation || []).filter((h) => !h.deleted);
+      const syncedCalendarEventCount =
+        activeHotels.reduce((acc, h) => acc + Object.values(h.calendarEvents || {}).filter((e) => e?.eventId).length, 0) +
+        Object.values(normalized.tripInfo?.carRental?.calendarEvents || {}).filter((e) => e?.eventId).length +
+        Object.values(normalized.tripInfo?.airportTransfer?.outbound?.calendarEvents || {}).filter((e) => e?.eventId).length +
+        Object.values(normalized.tripInfo?.airportTransfer?.return?.calendarEvents || {}).filter((e) => e?.eventId).length;
+
       await this.firestoreMod.setDoc(
         this.docRef,
         {
@@ -274,6 +281,13 @@ export class CloudSyncManager {
             appliedAt: normalized.routePlanner?.appliedAt || '',
             selectedPlanIds: Object.fromEntries(activeBranches.map((b) => [b.id, b.selectedPlanId || ''])),
             planCounts: Object.fromEntries(activeBranches.map((b) => [b.id, Array.isArray(b.plans) ? b.plans.length : 0]))
+          },
+          integrationsState: {
+            hasCalendarBridge: Boolean(normalized.integrations?.calendarUrl),
+            hasGeminiKey: Boolean(normalized.integrations?.geminiApiKey),
+            geminiModel: normalized.integrations?.geminiModel || 'gemini-2.5-flash',
+            syncedCalendarEventCount,
+            updatedAt: normalized.integrations?.updatedAt || ''
           },
           payload: JSON.stringify(normalized)
         },

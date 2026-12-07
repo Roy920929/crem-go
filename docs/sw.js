@@ -3,7 +3,7 @@
  * 快取完整 App Shell（含 ./icon.png），確保富士山山區、地下室或離線時仍可秒開查行程與 MapCode
  */
 
-const CACHE_NAME = 'crem-go-cache-v4';
+const CACHE_NAME = 'crem-go-cache-v5';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -13,6 +13,8 @@ const APP_SHELL_ASSETS = [
   './data.js',
   './weather.js',
   './sync.js',
+  './calendar.js',
+  './ai-planner.js',
   './manifest.json',
   './icon.png'
 ];
@@ -38,10 +40,13 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Firebase Firestore 與 Open-Meteo 即時資料採 Network-First（由 app 內部處理離線快取）
+  // Firebase Firestore、Open-Meteo、Google Apps Script 與 Gemini API 一律走網路不快取
   if (
     url.hostname.includes('firestore.googleapis.com') ||
-    url.hostname.includes('api.open-meteo.com')
+    url.hostname.includes('api.open-meteo.com') ||
+    url.hostname.includes('script.google.com') ||
+    url.hostname.includes('script.googleusercontent.com') ||
+    url.hostname.includes('generativelanguage.googleapis.com')
   ) {
     return;
   }

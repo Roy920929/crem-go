@@ -1,0 +1,567 @@
+/**
+ * CREM Go! — ✨ AI 智慧行程評估與加入模組（Gemini REST API＋Google Search 聯網查詢）
+ * - 嚴禁寫死 API Key：由使用者於設定頁輸入並存於 localStorage 與 Firestore 同步房
+ * - 支援多張截圖前端 Canvas 壓縮（最長邊 1280px、JPEG 0.8）
+ * - 啟用 tools: [{ google_search: {} }]（不設 responseMimeType，改單一 json 區塊＋容錯解析）
+ * - 公開 YouTube 連結優先嘗試 file_data.file_uri，失敗自動降級交由 google_search 查詢
+ * - 內建 429 / 503 高負載自動降級備援模型與繁體中文友善提示
+ */
+
+import { DEFAULT_GEMINI_MODEL } from './data.js';
+
+const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+const UNVERIFIED_LABEL = '查無確切資訊，出發前請複查';
+
+export function containsInstagramUrl(text = '') {
+  return /(?:https?:\/\/)?(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\//i.test(String(text || ''));
+}
+
+/**
+ * 擷取公開 YouTube 網址並正規化為標準 watch?v= 格式
+ */
+export function extractYouTubeUrls(text = '') {
+  const src = String(text || '');
+  const regex = /https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s]*v=([A-Za-z0-9_-]{11})|shorts\/([A-Za-z0-9_-]{11})|live\/([A-Za-z0-9_-]{11}))|youtu\.be\/([A-Za-z0-9_-]{11}))/gi;
+  const seen = new Set();
+  const urls = [];
+  let m;
+  while ((m = regex.exec(src)) !== null) {
+    const vid = m[1] || m[2] || m[3] || m[4];
+    if (vid && !seen.has(vid)) {
+      seen.add(vid);
+      urls.push(`https://www.youtube.com/watch?v=${vid}`);
+    }
+  }
+  return urls;
+}
+
+/**
+ * 前端 Canvas 圖片壓縮：最長邊限制 1280px、輸出 JPEG 品質 0.8
+ */
+export function compressImageFileToJpeg(file, maxSide = 1280, quality = 0.8) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type || !file.type.startsWith('image/')) {
+      reject(new Error('僅支援圖片檔案（JPG / PNG / WebP / HEIC 等）'));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('讀取圖片失敗'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('圖片解析失敗，請換一張截圖試試'));
+      img.onload = () => {
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          reject(new Error('無法取得圖片尺寸'));
+          return;
+        }
+
+        if (w > maxSide || h > maxSide) {
+          if (w >= h) {
+            h = Math.round((h * maxSide) / w);
+            w = maxSide;
+          } else {
+            w = Math.round((w * maxSide) / h);
+            h = maxSide;
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        const base64 = dataUrl.split(',')[1] || '';
+        const approxBytes = Math.round((base64.length * 3) / 4);
+
+        resolve({
+          id: `img_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          name: file.name || 'screenshot.jpg',
+          mimeType: 'image/jpeg',
+          base64,
+          dataUrl,
+          width: w,
+          height: h,
+          sizeKB: Math.max(1, Math.round(approxBytes / 1024))
+        });
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * 容錯解析 Gemini 回傳文字中的單一 JSON 區塊
+ */
+export function extractJsonFromAiText(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) throw new Error('AI 回傳空白內容，請稍後重試');
+
+  const candidates = [];
+
+  // 1. 優先抓取 ```json ... ``` 區塊
+  const fencedRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  let match;
+  while ((match = fencedRegex.exec(text)) !== null) {
+    if (match[1]) candidates.push(match[1].trim());
+  }
+
+  // 2. 抓取最外層 { ... }
+  const firstBrace = text.indexOf('{');
+  const lastBrace = text.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    candidates.push(text.slice(firstBrace, lastBrace + 1).trim());
+  }
+
+  // 3. 嘗試整段文字
+  candidates.push(text);
+
+  for (const cand of candidates) {
+    try {
+      return JSON.parse(cand);
+    } catch {
+      // 容錯清理尾隨逗號與控制字元
+      try {
+        const cleaned = cand
+          .replace(/,\s*([}\]])/g, '$1')
+          .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+        return JSON.parse(cleaned);
+      } catch {
+        // continue to next candidate
+      }
+    }
+  }
+
+  throw new Error('AI 回傳格式無法解析為 JSON，請再按一次評估重試');
+}
+
+function buildEvaluatorPrompt({
+  targetDay,
+  targetDateStr,
+  targetWeekdayLabel,
+  existingDayItems,
+  userText,
+  userUrl,
+  tripTitle,
+  familyDesc,
+  youtubeNote
+}) {
+  const existingLines =
+    Array.isArray(existingDayItems) && existingDayItems.length > 0
+      ? existingDayItems
+          .map(
+            (it, idx) =>
+              `${idx + 1}. ${it.time || '--:--'}｜${it.title}${it.address ? `（${it.address}）` : ''}`
+          )
+          .join('\n')
+      : '（該天目前尚無既有行程）';
+
+  return `你是專精「日本富士山／東京親子自駕旅遊（一家四口含幼兒與推車）」的專業行程規劃與聯網查核助理。
+
+【目標旅遊情境】
+- 旅程名稱：${tripTitle || '日本富士山親子自駕'}
+- 成員設定：${familyDesc || '一家四口（2 大 2 小／含幼兒推車自駕）'}
+- 預計加入的目標日期：Day ${targetDay}｜${targetDateStr || '未定日期'}（${targetWeekdayLabel || '星期未定'}）
+- 該天既有行程（請據此評估車程順路度與建議時段，避免繞遠路或時間衝突）：
+${existingLines}
+
+【使用者提供的資訊】
+- 文字／貼文／關鍵字：
+${userText || '（無文字）'}
+- 參考網址：
+${userUrl || '（無網址）'}
+${youtubeNote ? `\n- 影片提示：${youtubeNote}` : ''}
+（若附有截圖，請仔細辨識截圖中的店名、景點名、日文地址、時間與文字內容）
+
+【務必遵守的查核與輸出規則】
+1. 請主動使用 Google 搜尋（google_search）即時查核每個辨識出的日本景點／餐廳／商場的「最新營業時間」、「公休日（定休日）」、「最後入場或最後點餐時間（L.O.）」、「是否需要事前預約」、「日本地址」與「停車資訊」。
+2. **嚴禁捏造任何資料！** 若網路查無確切營業時間、公休日、最後入場/L.O.、預約規定或 MapCode，請務必填寫「${UNVERIFIED_LABEL}」（mapCode 查無則留空字串 ""）。
+3. **紅黃綠狀態燈號（status）強制判定規則**：
+   - "danger"（紅燈）：若目標日期（${targetWeekdayLabel || '該日'}）**撞到公休日／定休日**、已歇業／季節休館、或建議抵達時段已接近／超過最後入場或打烊時間，**務必強制標為 "danger"** 並在 statusReason 開頭寫明「⚠️ 撞公休日」或「⚠️ 時間過晚」。
+   - "warn"（黃燈）：需要事前預約／搶位、車程明顯繞路、停車較難、推車受限、或查無確切營業時間需出發前複查。
+   - "ok"（綠燈）：目標日期確定有營業、時段充裕且對一家四口自駕親子友善順路。
+4. 請只輸出**一個** \`\`\`json ... \`\`\` 程式碼區塊，不要夾雜多餘說明文字，JSON 結構必須嚴格符合以下格式：
+
+\`\`\`json
+{
+  "overallSummary": "一句話總結本次評估重點與順路建議（繁體中文）",
+  "places": [
+    {
+      "name": "地點中文名（可附日文原名）",
+      "category": "親子景點 | 親子美食 | 母嬰採買 | 逛街採買 | 休息補給 | 住宿休息 | 自駕交通",
+      "suggestedTime": "HH:mm（例如 14:30）",
+      "stayDuration": "例如 1.5–2 小時",
+      "address": "日本完整地址（查無請填 查無確切資訊，出發前請複查）",
+      "mapQuery": "最適合在 Google Maps 搜尋的精準關鍵字或日文店名＋地名",
+      "mapCode": "",
+      "businessHours": "含星期對應的營業時間（查無請填 查無確切資訊，出發前請複查）",
+      "closedDays": "公休日／定休日（例如 每週三公休、不定休、無休；查無請填 查無確切資訊，出發前請複查）",
+      "lastOrderOrEntry": "最後入場或最後點餐 L.O.（查無請填 查無確切資訊，出發前請複查）",
+      "reservationRequired": "免預約 / 建議預約 / 須事前預約＋說明（查無請填 查無確切資訊，出發前請複查）",
+      "status": "ok | warn | danger",
+      "statusReason": "簡潔明確說明為何亮此燈號（撞公休或時間過晚請放最前面）",
+      "familyAssessment": {
+        "parking": "停車場大小、收費與好停程度（查無請標註需複查）",
+        "strollerAndKids": "推車通行、兒童椅、育嬰室／廁所與幼兒友善度",
+        "routeSmoothness": "與 Day ${targetDay} 既有行程的相對位置與車程順路度"
+      },
+      "familyTags": {
+        "nursingRoom": false,
+        "hotWater70": false,
+        "diaperTable": false,
+        "cleanToilet": true,
+        "strollerFriendly": true
+      },
+      "notes": "精簡實用備忘（必吃必玩或注意事項，寫入行程卡片用）"
+    }
+  ]
+}
+\`\`\``;
+}
+
+function normalizePlaceItem(raw, idx) {
+  const safeStr = (val, fallback = UNVERIFIED_LABEL) => {
+    const s = String(val ?? '').trim();
+    return s || fallback;
+  };
+  const validCategories = ['親子景點', '親子美食', '母嬰採買', '逛街採買', '休息補給', '住宿休息', '自駕交通'];
+  const cat = validCategories.includes(raw?.category) ? raw.category : '親子景點';
+  const rawStatus = String(raw?.status || 'warn').toLowerCase();
+  const status = ['ok', 'warn', 'danger'].includes(rawStatus) ? rawStatus : 'warn';
+
+  const rawTime = String(raw?.suggestedTime || '').trim();
+  const timeMatch = rawTime.match(/(\d{1,2}):(\d{2})/);
+  const suggestedTime = timeMatch
+    ? `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}`
+    : '14:00';
+
+  const name = safeStr(raw?.name, `建議地點 #${idx + 1}`);
+  const address = safeStr(raw?.address, UNVERIFIED_LABEL);
+  const mapQuery = safeStr(raw?.mapQuery, address !== UNVERIFIED_LABEL ? `${name} ${address}` : name);
+
+  return {
+    tempId: `ai_place_${idx}_${Date.now()}`,
+    name,
+    category: cat,
+    suggestedTime,
+    stayDuration: safeStr(raw?.stayDuration, '約 1–1.5 小時'),
+    address,
+    mapQuery,
+    mapCode: String(raw?.mapCode || '').trim(),
+    businessHours: safeStr(raw?.businessHours, UNVERIFIED_LABEL),
+    closedDays: safeStr(raw?.closedDays, UNVERIFIED_LABEL),
+    lastOrderOrEntry: safeStr(raw?.lastOrderOrEntry, UNVERIFIED_LABEL),
+    reservationRequired: safeStr(raw?.reservationRequired, UNVERIFIED_LABEL),
+    status,
+    statusReason: safeStr(raw?.statusReason, status === 'ok' ? '目標日期營業中且動線合適' : '出發前建議再複查最新營業資訊'),
+    familyAssessment: {
+      parking: safeStr(raw?.familyAssessment?.parking, UNVERIFIED_LABEL),
+      strollerAndKids: safeStr(raw?.familyAssessment?.strollerAndKids, UNVERIFIED_LABEL),
+      routeSmoothness: safeStr(raw?.familyAssessment?.routeSmoothness, '請依當日實際位置與車況微調順序')
+    },
+    familyTags: {
+      nursingRoom: !!raw?.familyTags?.nursingRoom,
+      hotWater70: !!raw?.familyTags?.hotWater70,
+      diaperTable: !!raw?.familyTags?.diaperTable,
+      cleanToilet: raw?.familyTags?.cleanToilet !== false,
+      strollerFriendly: raw?.familyTags?.strollerFriendly !== false
+    },
+    notes: String(raw?.notes || '').trim(),
+    googleMapsCheckUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`
+  };
+}
+
+async function callGeminiOnce({ apiKey, model, parts }) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  // 注意：啟用 google_search 工具時「絕對不可」同時設 responseMimeType: "application/json"
+  const body = {
+    contents: [
+      {
+        role: 'user',
+        parts
+      }
+    ],
+    tools: [{ google_search: {} }],
+    generationConfig: {
+      temperature: 0.3
+    }
+  };
+
+  let resp;
+  try {
+    resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+  } catch (err) {
+    const netErr = new Error(`無法連線至 Gemini API，請確認網路連線（${err.message || 'Network Error'}）`);
+    netErr.code = 'NETWORK';
+    throw netErr;
+  }
+
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch {
+    data = null;
+  }
+
+  if (!resp.ok) {
+    const apiMsg = data?.error?.message || `HTTP ${resp.status}`;
+    const apiStatus = data?.error?.status || '';
+    const err = new Error(apiMsg);
+    err.httpStatus = resp.status;
+    err.apiStatus = apiStatus;
+    throw err;
+  }
+
+  const candidate = data?.candidates?.[0];
+  const textParts = (candidate?.content?.parts || [])
+    .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+    .filter(Boolean);
+  const fullText = textParts.join('\n').trim();
+
+  // 蒐集 Google Search Grounding 來源連結（若有）
+  const chunks = candidate?.groundingMetadata?.groundingChunks || [];
+  const sources = chunks
+    .map((c) => c?.web)
+    .filter((w) => w && w.uri)
+    .map((w) => ({ title: w.title || w.uri, uri: w.uri }))
+    .slice(0, 6);
+
+  return { fullText, sources, model };
+}
+
+function isOverloadOrRateLimit(err) {
+  if (!err) return false;
+  if (err.httpStatus === 429 || err.httpStatus === 503) return true;
+  const st = String(err.apiStatus || '').toUpperCase();
+  const msg = String(err.message || '').toLowerCase();
+  return (
+    st === 'RESOURCE_EXHAUSTED' ||
+    st === 'UNAVAILABLE' ||
+    msg.includes('overloaded') ||
+    msg.includes('rate limit') ||
+    msg.includes('quota')
+  );
+}
+
+function formatFriendlyGeminiError(err, triedModels = []) {
+  if (!err) return 'AI 評估失敗，請稍後重試。';
+  if (err.code === 'NETWORK') return err.message;
+
+  const status = err.httpStatus;
+  if (status === 401 || status === 403) {
+    return '🔑 Gemini API Key 無效或未啟用權限，請到「⚙️ 設定頁」檢查您的 API Key。';
+  }
+  if (status === 404) {
+    return `🤖 找不到指定的模型（${triedModels.join(' / ')}），請到設定頁確認模型名稱（建議使用 ${DEFAULT_GEMINI_MODEL}）。`;
+  }
+  if (isOverloadOrRateLimit(err)) {
+    return `⏳ Gemini 伺服器目前高負載或已達免費額度上限（已嘗試備援模型：${triedModels.join(' → ')}），請過 30 秒後再試一次！`;
+  }
+  if (status === 400) {
+    return `⚠️ 請求參數異常（${err.message || 'HTTP 400'}），請確認輸入內容或更換截圖後再試。`;
+  }
+  return `❌ AI 評估失敗：${err.message || '未知錯誤'}`;
+}
+
+/**
+ * 執行 AI 智慧行程評估（支援 YouTube file_data 自動降級＋429/503 模型自動備援）
+ */
+export async function evaluateItineraryWithGemini({
+  apiKey,
+  preferredModel,
+  targetDay,
+  targetDateStr,
+  targetWeekdayLabel,
+  existingDayItems,
+  userText,
+  userUrl,
+  images = [],
+  tripTitle,
+  familyDesc,
+  onProgress
+}) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) {
+    throw new Error('請先到右上角「⚙️ 設定頁」填入您的 Gemini API Key！');
+  }
+
+  const primaryModel = String(preferredModel || '').trim() || DEFAULT_GEMINI_MODEL;
+  const modelQueue = Array.from(new Set([primaryModel, ...FALLBACK_MODELS]));
+
+  const combinedText = `${userText || ''}\n${userUrl || ''}`;
+  const youtubeUrls = extractYouTubeUrls(combinedText);
+
+  const buildParts = (useYouTubeFileData) => {
+    const promptText = buildEvaluatorPrompt({
+      targetDay,
+      targetDateStr,
+      targetWeekdayLabel,
+      existingDayItems,
+      userText,
+      userUrl,
+      tripTitle,
+      familyDesc,
+      youtubeNote:
+        youtubeUrls.length > 0
+          ? useYouTubeFileData
+            ? `已附加公開 YouTube 影片供直接解析：${youtubeUrls.join('、')}，請從影片中擷取推薦景點／餐廳並搭配 google_search 查核最新營業資訊。`
+            : `請透過 google_search 查詢以下 YouTube 影片介紹的景點／餐廳與最新營業資訊：${youtubeUrls.join('、')}`
+          : ''
+    });
+
+    const parts = [{ text: promptText }];
+
+    if (useYouTubeFileData && youtubeUrls.length > 0) {
+      for (const ytUrl of youtubeUrls.slice(0, 2)) {
+        parts.push({
+          file_data: {
+            file_uri: ytUrl
+          }
+        });
+      }
+    }
+
+    for (const img of images) {
+      if (img?.base64) {
+        parts.push({
+          inline_data: {
+            mime_type: img.mimeType || 'image/jpeg',
+            data: img.base64
+          }
+        });
+      }
+    }
+    return parts;
+  };
+
+  let lastError = null;
+  const triedModels = [];
+  let youtubeDegraded = false;
+
+  for (let i = 0; i < modelQueue.length; i++) {
+    const model = modelQueue[i];
+    triedModels.push(model);
+
+    if (onProgress) {
+      onProgress(
+        i === 0
+          ? `✨ 正在以 ${model} 聯網查詢營業時間與評估順路度...`
+          : `⚡ 主模型尖峰忙碌，自動降級改用 ${model} 重試中...`
+      );
+    }
+
+    // 若有公開 YouTube 連結，先嘗試 file_data.file_uri；若 400 類錯誤則自動降級成 google_search 文字查詢
+    const tryYouTubeDirect = youtubeUrls.length > 0 && !youtubeDegraded;
+    try {
+      const result = await callGeminiOnce({
+        apiKey: cleanKey,
+        model,
+        parts: buildParts(tryYouTubeDirect)
+      });
+
+      const parsed = extractJsonFromAiText(result.fullText);
+      const rawPlaces = Array.isArray(parsed?.places) ? parsed.places : [];
+      if (rawPlaces.length === 0) {
+        throw new Error('AI 未從輸入中辨識出具體地點，請補充店名、景點名稱或截圖再試一次');
+      }
+
+      return {
+        modelUsed: model,
+        usedFallbackModel: i > 0,
+        youtubeDegraded,
+        overallSummary: String(parsed?.overallSummary || '已完成聯網查核與親子自駕評估，請勾選想加入的地點。').trim(),
+        places: rawPlaces.map((p, idx) => normalizePlaceItem(p, idx)),
+        sources: result.sources || []
+      };
+    } catch (err) {
+      lastError = err;
+
+      // YouTube file_data 失敗（非 429/503/401/403）→ 立刻降級用網址＋google_search 重試同一模型
+      if (tryYouTubeDirect && !isOverloadOrRateLimit(err) && err.httpStatus !== 401 && err.httpStatus !== 403) {
+        youtubeDegraded = true;
+        if (onProgress) {
+          onProgress(`🔄 影片直讀受限，自動降級透過 Google 搜尋查詢 YouTube 景點中（${model}）...`);
+        }
+        try {
+          const fallbackRes = await callGeminiOnce({
+            apiKey: cleanKey,
+            model,
+            parts: buildParts(false)
+          });
+          const parsed = extractJsonFromAiText(fallbackRes.fullText);
+          const rawPlaces = Array.isArray(parsed?.places) ? parsed.places : [];
+          if (rawPlaces.length === 0) {
+            throw new Error('AI 未從輸入中辨識出具體地點，請補充店名、景點名稱或截圖再試一次');
+          }
+          return {
+            modelUsed: model,
+            usedFallbackModel: i > 0,
+            youtubeDegraded: true,
+            overallSummary: String(parsed?.overallSummary || '已完成聯網查核與親子自駕評估，請勾選想加入的地點。').trim(),
+            places: rawPlaces.map((p, idx) => normalizePlaceItem(p, idx)),
+            sources: fallbackRes.sources || []
+          };
+        } catch (err2) {
+          lastError = err2;
+          if (!isOverloadOrRateLimit(err2) && err2.httpStatus !== 404) {
+            throw new Error(formatFriendlyGeminiError(err2, triedModels));
+          }
+          continue;
+        }
+      }
+
+      // 429 / 503 / 404 才降級下一個備援模型
+      if (isOverloadOrRateLimit(err) || err.httpStatus === 404) {
+        continue;
+      }
+
+      throw new Error(formatFriendlyGeminiError(err, triedModels));
+    }
+  }
+
+  throw new Error(formatFriendlyGeminiError(lastError, triedModels));
+}
+
+/**
+ * 將評估通過的地點轉換為 CREM Go! 正式行程或預排方案項目
+ */
+export function buildItineraryPayloadFromAiPlace(place, dayNum, customTime) {
+  const noteParts = [
+    place.notes || '',
+    `🕒 營業：${place.businessHours}｜公休：${place.closedDays}`,
+    `⏱️ 最後入場/L.O.：${place.lastOrderOrEntry}｜預約：${place.reservationRequired}`,
+    place.stayDuration ? `⏳ 建議停留：${place.stayDuration}` : '',
+    place.familyAssessment?.strollerAndKids ? `👶 親子：${place.familyAssessment.strollerAndKids}` : '',
+    place.familyAssessment?.routeSmoothness ? `🚗 順路度：${place.familyAssessment.routeSmoothness}` : ''
+  ].filter(Boolean);
+
+  return {
+    day: Number(dayNum) || 1,
+    time: customTime || place.suggestedTime || '14:00',
+    title: place.name,
+    category: place.category || '親子景點',
+    address: place.address === UNVERIFIED_LABEL ? '' : place.address,
+    mapCode: place.mapCode || '',
+    parking: place.familyAssessment?.parking === UNVERIFIED_LABEL ? '' : (place.familyAssessment?.parking || ''),
+    notes: noteParts.join(' ｜ '),
+    tags: {
+      nursingRoom: !!place.familyTags?.nursingRoom,
+      hotWater70: !!place.familyTags?.hotWater70,
+      diaperTable: !!place.familyTags?.diaperTable,
+      cleanToilet: !!place.familyTags?.cleanToilet,
+      strollerFriendly: !!place.familyTags?.strollerFriendly
+    }
+  };
+}

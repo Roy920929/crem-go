@@ -5,6 +5,7 @@
 
 import {
   AIRPORT_ROUTES,
+  DEFAULT_GEMINI_MODEL,
   DRIVING_AND_FAMILY_TIPS,
   FAMILY_TAGS,
   FINGER_CARDS,
@@ -22,6 +23,7 @@ import {
   getSelectedPlan,
   loadLocalState,
   nowIso,
+  saveLocalIntegrations,
   saveLocalState
 } from './data.js';
 
@@ -33,6 +35,25 @@ import {
   exportStateAsJsonString,
   parseImportedStateJson
 } from './sync.js';
+
+import {
+  APPS_SCRIPT_TEMPLATE,
+  buildCarRentalCalendarSlots,
+  buildHotelCalendarSlots,
+  buildManualGoogleCalendarUrl,
+  buildTransferCalendarSlots,
+  getCalendarSyncSummary,
+  syncEntityCalendarSlots,
+  testCalendarConnection
+} from './calendar.js';
+
+import {
+  buildItineraryPayloadFromAiPlace,
+  compressImageFileToJpeg,
+  containsInstagramUrl,
+  evaluateItineraryWithGemini,
+  extractYouTubeUrls
+} from './ai-planner.js';
 
 /* ==========================================================================
    App Runtime State
@@ -198,6 +219,140 @@ function formatDayDate(dayNum) {
   return `${d.getMonth() + 1}/${d.getDate()} (${wd})`;
 }
 
+function getDayMeta(dayNum) {
+  const num = Number(dayNum) || 1;
+  if (!state.tripInfo?.startDate) {
+    return {
+      dayNum: num,
+      isoDate: '',
+      weekdayLabel: '星期未定',
+      shortLabel: `第 ${num} 天`,
+      fullLabel: `Day ${num}（日期待定）`
+    };
+  }
+  const d = new Date(`${state.tripInfo.startDate}T00:00:00`);
+  if (Number.isNaN(d.getTime())) {
+    return {
+      dayNum: num,
+      isoDate: '',
+      weekdayLabel: '星期未定',
+      shortLabel: `第 ${num} 天`,
+      fullLabel: `Day ${num}（日期待定）`
+    };
+  }
+  d.setDate(d.getDate() + (num - 1));
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const wd = ['日', '一', '二', '三', '四', '五', '六'][d.getDay()];
+  return {
+    dayNum: num,
+    isoDate: `${y}-${m}-${day}`,
+    weekdayLabel: `星期${wd}`,
+    shortLabel: `${d.getMonth() + 1}/${d.getDate()} (週${wd})`,
+    fullLabel: `Day ${num}・${y}-${m}-${day}（週${wd}）`
+  };
+}
+
+function resolveCalendarEntityAndSlots(entityType, entityId) {
+  if (entityType === 'hotel') {
+    const hotel = (state.accommodation || []).find((h) => h.id === entityId);
+    return hotel ? { entity: hotel, slots: buildHotelCalendarSlots(hotel), touch: () => { hotel.updatedAt = nowIso(); } } : null;
+  }
+  if (entityType === 'carRental') {
+    const car = state.tripInfo?.carRental;
+    return car ? { entity: car, slots: buildCarRentalCalendarSlots(car), touch: () => { car.updatedAt = nowIso(); } } : null;
+  }
+  if (entityType === 'transfer') {
+    const legKey = entityId === 'return' ? 'return' : 'outbound';
+    const data = state.tripInfo?.airportTransfer?.[legKey];
+    const flightDate = state.tripInfo?.flights?.[legKey]?.date || '';
+    return data
+      ? {
+          entity: data,
+          slots: buildTransferCalendarSlots(legKey, data, flightDate),
+          touch: () => { state.tripInfo.airportTransfer.updatedAt = nowIso(); }
+        }
+      : null;
+  }
+  return null;
+}
+
+function renderCalendarSyncBar({ entityType, entityId, entity, slots }) {
+  const summary = getCalendarSyncSummary(entity, slots);
+  if (!summary.hasDates) return '';
+
+  const primary = summary.primarySlot;
+  const manualUrl = buildManualGoogleCalendarUrl(primary);
+  const badgeClass = summary.allSynced ? 'is-synced' : summary.errorCount > 0 ? 'is-error' : 'is-pending';
+  const badgeText = summary.allSynced
+    ? `📅 已同步日曆（${summary.syncedCount}/${summary.totalDated}）`
+    : summary.errorCount > 0
+      ? '📅 同步失敗（點此重試）'
+      : '📅 尚未同步（點此重試）';
+
+  return `
+    <div class="cal-sync-row">
+      <button
+        type="button"
+        class="cal-sync-badge ${badgeClass}"
+        data-cal-retry-type="${esc(entityType)}"
+        data-cal-retry-id="${esc(entityId)}"
+        title="${esc(summary.lastError || (summary.allSynced ? '點擊重新同步至 Google 日曆' : '點此同步或重試'))}"
+      >
+        ${badgeText}
+      </button>
+      <a
+        class="btn btn-xs btn-cream"
+        href="${esc(manualUrl)}"
+        target="_blank"
+        rel="noopener"
+        title="免設定 Apps Script，直接以 Google 日曆網頁開啟預填事件"
+      >
+        🗓️ 手動開啟 Google 日曆
+      </a>
+    </div>
+  `;
+}
+
+async function triggerCalendarSync({ entityType, entityId, forceDeleteAll = false, userTriggered = false }) {
+  const resolved = resolveCalendarEntityAndSlots(entityType, entityId);
+  if (!resolved) return;
+
+  const hasUrl = Boolean((state.integrations?.calendarUrl || '').trim());
+  if (!hasUrl) {
+    if (userTriggered) {
+      showToast('📅 尚未設定 Apps Script 同步網址，請至「⚙️ 設定頁」填入（或直接點手動開啟 Google 日曆）');
+      openSettingsModal('calendar');
+    }
+    return;
+  }
+
+  if (userTriggered) {
+    showToast('📅 正在同步至 Google 日曆...');
+  }
+
+  const res = await syncEntityCalendarSlots({
+    entity: resolved.entity,
+    slots: resolved.slots,
+    integrations: state.integrations,
+    forceDeleteAll
+  });
+
+  resolved.touch();
+  commitState(true);
+
+  if (res.errors && res.errors.length > 0) {
+    showToast(`⚠️ 日曆同步異常：${res.errors[0]}`);
+  } else if (forceDeleteAll && res.deleted > 0) {
+    showToast(`🗑️ 已從 Google 日曆移除 ${res.deleted} 筆對應提醒`);
+  } else if (res.synced > 0 || res.deleted > 0) {
+    showToast(`📅 已自動同步 ${res.synced} 筆時間至 Google 日曆！`);
+  } else if (userTriggered) {
+    showToast('📅 此項目目前沒有包含日期的欄位可同步');
+  }
+}
+
 /* ==========================================================================
    Modal & Big-Text Card Controllers
    ========================================================================== */
@@ -329,7 +484,11 @@ function switchTab(tabName, options = {}) {
 }
 
 function goHome() {
+  closeModal();
+  closeBigCard();
   switchTab('home', { scrollTop: true });
+  document.documentElement.scrollTop = 0;
+  document.body.scrollTop = 0;
   try {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   } catch {
@@ -424,6 +583,21 @@ function getPreTripAlerts() {
         badge: d === 0 ? '今天截止' : `剩 ${d} 天`,
         targetTab: 'flight-hotel',
         scrollId: `hotelCard_${h.id}`
+      });
+    }
+  }
+
+  // 租車免費取消截止日提醒
+  if (state.tripInfo?.carRental?.freeCancelDate) {
+    const cd = daysUntil(state.tripInfo.carRental.freeCancelDate);
+    if (cd !== null && cd >= 0 && cd <= 10) {
+      alerts.push({
+        id: 'alert_car_cancel',
+        icon: '🚗',
+        text: `租車「${state.tripInfo.carRental.company || '自駕租車'}」免費取消截止日：${state.tripInfo.carRental.freeCancelDate}`,
+        badge: cd === 0 ? '今天截止' : `剩 ${cd} 天`,
+        targetTab: 'home',
+        scrollId: 'homeCarRentalCard'
       });
     }
   }
@@ -667,8 +841,20 @@ function renderHomeTab() {
     : '';
 
   // Car Rental Collapsible Card (Lives cleanly on Home!)
+  const carCalSlots = buildCarRentalCalendarSlots(car);
+  const carCalBarHtml = renderCalendarSyncBar({
+    entityType: 'carRental',
+    entityId: 'car',
+    entity: car,
+    slots: carCalSlots
+  });
+  const carCancelDays = daysUntil(car.freeCancelDate);
+  const carCancelBadgeHtml = car.freeCancelDate
+    ? `<div style="margin-top:6px;"><span class="badge ${carCancelDays !== null && carCancelDays >= 0 && carCancelDays <= 7 ? 'badge-alert' : 'badge-amber'}">🚗 免費取消截止：${esc(car.freeCancelDate)}${carCancelDays !== null && carCancelDays >= 0 ? `（剩 ${carCancelDays} 天）` : ''}</span></div>`
+    : '';
+
   const carHtml = `
-    <div class="card">
+    <div class="card" id="homeCarRentalCard">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <button type="button" class="collapsible-header" id="toggleCarRentalBtn">
           <div>
@@ -679,6 +865,8 @@ function renderHomeTab() {
         </button>
         <button type="button" class="btn btn-xs btn-cream" id="editCarRentalBtn">編輯</button>
       </div>
+      ${carCancelBadgeHtml}
+      ${carCalBarHtml}
 
       ${
         ui.carRentalExpanded
@@ -853,6 +1041,7 @@ function renderItineraryTab() {
         <div style="font-weight:800;margin-bottom:4px;">Day ${ui.selectedDay} 還沒有安排行程</div>
         <p class="card-subtitle" style="margin-bottom:14px;">點擊下方按鈕新增景點，或前往「預排」分頁一鍵套用晴天／雨天路線！</p>
         <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+          <button type="button" class="btn btn-ai-sparkle" data-ai-eval-itin="${ui.selectedDay}">✨ AI 評估加入</button>
           <button type="button" class="btn btn-primary" data-add-itin-day="${ui.selectedDay}">＋ 新增 Day ${ui.selectedDay} 行程</button>
           <button type="button" class="btn btn-sage" id="emptyGoPlannerBtn">🌿 前往行程預排</button>
         </div>
@@ -916,7 +1105,8 @@ function renderItineraryTab() {
       <div class="itin-slim-bar">
         <div class="itin-route-strip">
           <span class="badge badge-sage" style="max-width:100%;white-space:normal;line-height:1.35;">🌿 路線：${esc(appliedLabel)}</span>
-          <div style="display:flex;gap:6px;align-items:center;">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="btn btn-xs btn-ai-sparkle" data-ai-eval-itin="${ui.selectedDay}">✨ AI 評估加入</button>
             <button type="button" class="btn btn-xs btn-outline" id="itinToPlannerBtn">切換預排</button>
             <button type="button" class="btn btn-xs btn-primary" data-add-itin-day="${ui.selectedDay}">＋ 新增</button>
           </div>
@@ -967,6 +1157,15 @@ function renderItineraryTab() {
 
   root.querySelectorAll('[data-add-itin-day]').forEach((btn) => {
     btn.addEventListener('click', () => openItineraryModal(null, Number(btn.dataset.addItinDay)));
+  });
+
+  root.querySelectorAll('[data-ai-eval-itin]').forEach((btn) => {
+    btn.addEventListener('click', () =>
+      openAiPlannerModal({
+        targetMode: 'itinerary',
+        defaultDay: Number(btn.dataset.aiEvalItin) || ui.selectedDay
+      })
+    );
   });
 
   root.querySelectorAll('[data-toggle-visited]').forEach((btn) => {
@@ -1146,6 +1345,7 @@ function renderPlannerTab() {
                           <h4 style="margin:6px 0 3px;font-size:16px;font-weight:900;">${esc(planObj.title)}</h4>
                         </div>
                         <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                          <button type="button" class="btn btn-xs btn-ai-sparkle" data-ai-eval-plan-branch="${esc(br.id)}" data-ai-eval-plan-id="${esc(planObj.id)}" data-ai-eval-plan-day="${planObj.days?.[0] || br.targetDays?.[0] || 2}" title="用 AI 評估景點並加入此方案">✨ AI 加入</button>
                           <button type="button" class="btn btn-xs btn-cream" data-edit-plan-branch="${esc(br.id)}" data-edit-plan-id="${esc(planObj.id)}">✏️ 編輯</button>
                           <button type="button" class="btn btn-xs btn-outline" data-clone-plan-branch="${esc(br.id)}" data-clone-plan-id="${esc(planObj.id)}" title="複製此方案微調成新方案">📄 複製</button>
                           ${
@@ -1292,7 +1492,10 @@ function renderPlannerTab() {
               <h3 class="card-title">🌿 行程預排・無限多方案樹枝圖</h3>
               <p class="card-subtitle">自由增減 Plan A / B / C / D / E…，左右滑動切換並同步至雙手機</p>
             </div>
-            <button type="button" class="btn btn-xs btn-outline" id="addBranchBtn">＋ 新增分支點</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-xs btn-ai-sparkle" id="plannerAiEvalBtn">✨ AI 評估加入</button>
+              <button type="button" class="btn btn-xs btn-outline" id="addBranchBtn">＋ 新增分支點</button>
+            </div>
           </div>
 
           <div style="background:rgba(255,255,255,0.86);border-radius:14px;padding:11px 12px;font-size:12.6px;display:flex;flex-direction:column;gap:4px;">
@@ -1478,6 +1681,28 @@ function renderPlannerTab() {
   });
 
   // Add / Edit / Delete Branch Decision Nodes
+  root.querySelector('#plannerAiEvalBtn')?.addEventListener('click', () => {
+    const firstBr = activeBranches[0] || null;
+    const firstPlan = firstBr ? getSelectedPlan(firstBr) : null;
+    openAiPlannerModal({
+      targetMode: firstBr ? 'planner' : 'itinerary',
+      defaultBranchId: firstBr?.id || '',
+      defaultPlanId: firstPlan?.id || '',
+      defaultDay: firstPlan?.days?.[0] || firstBr?.targetDays?.[0] || ui.selectedDay || 2
+    });
+  });
+
+  root.querySelectorAll('[data-ai-eval-plan-branch]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openAiPlannerModal({
+        targetMode: 'planner',
+        defaultBranchId: btn.dataset.aiEvalPlanBranch,
+        defaultPlanId: btn.dataset.aiEvalPlanId,
+        defaultDay: Number(btn.dataset.aiEvalPlanDay) || 2
+      });
+    });
+  });
+
   root.querySelector('#addBranchBtn')?.addEventListener('click', () => openBranchMetaModal(null));
   root.querySelector('#emptyAddBranchBtn')?.addEventListener('click', () => openBranchMetaModal(null));
 
@@ -2230,6 +2455,13 @@ function renderFlightHotelTab() {
     if (!data.booked && d !== null) {
       dlBadge = d < 0 ? `🚨 已逾期 ${Math.abs(d)} 天` : d === 0 ? '🚨 今天截止預約！' : `⏰ 倒數 ${d} 天截止`;
     }
+    const flightDate = fl?.[legKey]?.date || '';
+    const transferCalBarHtml = renderCalendarSyncBar({
+      entityType: 'transfer',
+      entityId: legKey,
+      entity: data,
+      slots: buildTransferCalendarSlots(legKey, data, flightDate)
+    });
 
     return `
       <div class="transfer-card ${data.booked ? 'booked' : 'unbooked'}">
@@ -2273,6 +2505,7 @@ function renderFlightHotelTab() {
         <div style="margin-top:10px;">
           <button type="button" class="btn btn-xs btn-outline" data-edit-transfer="${legKey}">✏️ 編輯${legKey === 'outbound' ? '去程' : '回程'}接送資料</button>
         </div>
+        ${transferCalBarHtml}
       </div>
     `;
   };
@@ -2414,7 +2647,7 @@ function renderFlightHotelTab() {
           <div class="card-header">
             <div>
               <h3 class="card-title">🚗 機場接送預約與提醒管家</h3>
-              <p class="card-subtitle">未預約會自動顯示於「行程」頁頂部提醒橫幅</p>
+              <p class="card-subtitle">未預約會自動顯示於「主頁」頂部提醒橫幅，並可自動同步至 Google 日曆</p>
             </div>
           </div>
           <div style="display:flex;flex-direction:column;gap:12px;">
@@ -2451,6 +2684,13 @@ function renderFlightHotelTab() {
                     }
                   }
 
+                  const hotelCalBarHtml = renderCalendarSyncBar({
+                    entityType: 'hotel',
+                    entityId: h.id,
+                    entity: h,
+                    slots: buildHotelCalendarSlots(h)
+                  });
+
                   return `
               <article class="card" id="hotelCard_${esc(h.id)}">
                 <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
@@ -2466,6 +2706,7 @@ function renderFlightHotelTab() {
                 </div>
 
                 ${cancelBadge ? `<div style="margin-top:8px;">${cancelBadge}</div>` : ''}
+                ${hotelCalBarHtml}
 
                 <!-- Big Driver Card Trigger -->
                 <div style="display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;">
@@ -2596,7 +2837,10 @@ function renderFlightHotelTab() {
       state.tripInfo.airportTransfer[leg].booked = chk.checked;
       state.tripInfo.airportTransfer.updatedAt = nowIso();
       commitState(true);
-      showToast(chk.checked ? '✅ 已標記機場接送「完成預約」' : '⏰ 已標記為待預約，將於行程頁頂部提醒');
+      showToast(chk.checked ? '✅ 已標記機場接送「完成預約」' : '⏰ 已標記為待預約，將於主頁頂部提醒');
+      if (state.integrations?.calendarUrl) {
+        triggerCalendarSync({ entityType: 'transfer', entityId: leg, userTriggered: false });
+      }
     });
   });
 
@@ -2621,6 +2865,9 @@ function renderFlightHotelTab() {
         h.updatedAt = nowIso();
         commitState(true);
         showToast('已刪除住宿');
+        if (state.integrations?.calendarUrl) {
+          triggerCalendarSync({ entityType: 'hotel', entityId: h.id, forceDeleteAll: true, userTriggered: false });
+        }
       }
     });
   });
@@ -3324,6 +3571,17 @@ function bindCommonCopyAndMapcode(container) {
       );
     });
   });
+
+  container.querySelectorAll('[data-cal-retry-type]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      triggerCalendarSync({
+        entityType: btn.dataset.calRetryType,
+        entityId: btn.dataset.calRetryId,
+        userTriggered: true
+      });
+    });
+  });
 }
 
 /* ==========================================================================
@@ -3538,6 +3796,10 @@ function openCarRentalModal() {
         </div>
       </div>
       <div class="form-group">
+        <label class="form-label">租車免費取消截止日（將同步至主頁提醒與 Google 日曆）</label>
+        <input type="date" class="form-control" id="crCancel" value="${esc(c.freeCancelDate || '')}" />
+      </div>
+      <div class="form-group">
         <label class="form-label">油種提醒</label>
         <input type="text" class="form-control" id="crFuel" value="${esc(c.fuelType)}" />
       </div>
@@ -3571,6 +3833,7 @@ function openCarRentalModal() {
           pickupTime: body.querySelector('#crPickT').value.trim(),
           returnBranch: body.querySelector('#crRetB').value.trim(),
           returnTime: body.querySelector('#crRetT').value.trim(),
+          freeCancelDate: body.querySelector('#crCancel').value,
           fuelType: body.querySelector('#crFuel').value.trim(),
           etcNote: body.querySelector('#crEtc').value.trim(),
           childSeatConfirmed: body.querySelector('#crSeatOk').checked,
@@ -3581,6 +3844,9 @@ function openCarRentalModal() {
         commitState(true);
         closeModal();
         showToast('✅ 租車資訊已更新');
+        if (state.integrations?.calendarUrl) {
+          triggerCalendarSync({ entityType: 'carRental', entityId: 'car', userTriggered: false });
+        }
       });
     }
   );
@@ -3850,6 +4116,9 @@ function openTransferModal(legKey) {
         commitState(true);
         closeModal();
         showToast('✅ 已更新機場接送資料');
+        if (state.integrations?.calendarUrl) {
+          triggerCalendarSync({ entityType: 'transfer', entityId: legKey, userTriggered: false });
+        }
       });
     }
   );
@@ -3924,19 +4193,27 @@ function openHotelModal(existing) {
           },
           updatedAt: nowIso()
         };
+        let savedHotelId = '';
         if (existing) {
           Object.assign(existing, payload);
+          savedHotelId = existing.id;
         } else {
-          state.accommodation.push({
+          const newHotel = {
             id: generateId('hotel'),
             ...payload,
             facilities: h.facilities,
+            calendarEvents: {},
             deleted: false
-          });
+          };
+          state.accommodation.push(newHotel);
+          savedHotelId = newHotel.id;
         }
         commitState(true);
         closeModal();
         showToast(existing ? '✅ 住宿資料已更新' : '🏨 已新增住宿');
+        if (state.integrations?.calendarUrl && savedHotelId) {
+          triggerCalendarSync({ entityType: 'hotel', entityId: savedHotelId, userTriggered: false });
+        }
       });
     }
   );
@@ -4077,12 +4354,596 @@ function openShopPlaceModal() {
 /* ==========================================================================
    Settings, Firebase Sync & JSON Backup Modal
    ========================================================================== */
-function openSettingsModal() {
-  const cfg = syncManager.loadConfig();
-  const cfgJsonText = cfg.firebaseConfig ? JSON.stringify(cfg.firebaseConfig, null, 2) : '';
+/* ==========================================================================
+   ✨ AI 智慧行程評估與加入 Modal（Gemini API＋Google Search 聯網查核）
+   ========================================================================== */
+function openAiPlannerModal({
+  targetMode = 'itinerary',
+  defaultDay = ui.selectedDay || 1,
+  defaultBranchId = '',
+  defaultPlanId = ''
+} = {}) {
+  const totalDays = getTripTotalDays();
+  const activeBranches = (state.routePlanner?.branches || [])
+    .filter((b) => !b.deleted && Array.isArray(b.plans) && b.plans.length > 0)
+    .sort((a, b) => (Number(a.afterDay) || 0) - (Number(b.afterDay) || 0));
+
+  let mode = targetMode === 'planner' && activeBranches.length > 0 ? 'planner' : 'itinerary';
+  let selectedDay = Math.min(Math.max(1, Number(defaultDay) || 1), Math.max(totalDays, 1));
+  let selectedBranchId =
+    activeBranches.find((b) => b.id === defaultBranchId)?.id || activeBranches[0]?.id || '';
+  const initialBr = activeBranches.find((b) => b.id === selectedBranchId) || null;
+  let selectedPlanId =
+    initialBr?.plans?.find((p) => p.id === defaultPlanId)?.id ||
+    initialBr?.selectedPlanId ||
+    initialBr?.plans?.[0]?.id ||
+    '';
+
+  const uploadedImages = [];
+  let evalResult = null;
+  let isLoading = false;
+
+  const hasApiKey = Boolean((state.integrations?.geminiApiKey || '').trim());
+  const currentModel = (state.integrations?.geminiModel || '').trim() || DEFAULT_GEMINI_MODEL;
+
+  const buildDayOptionsHtml = (selDay) =>
+    Array.from({ length: Math.max(totalDays, selDay) }, (_, i) => i + 1)
+      .map((d) => {
+        const meta = getDayMeta(d);
+        return `<option value="${d}" ${d === selDay ? 'selected' : ''}>${esc(meta.fullLabel)}</option>`;
+      })
+      .join('');
+
+  const getContextExistingItems = () => {
+    if (mode === 'planner') {
+      const br = activeBranches.find((b) => b.id === selectedBranchId);
+      const pl = br?.plans?.find((p) => p.id === selectedPlanId);
+      if (pl && Array.isArray(pl.items)) {
+        return pl.items
+          .filter((it) => Number(it.day) === Number(selectedDay))
+          .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+      }
+      return [];
+    }
+    return (state.itinerary || [])
+      .filter((i) => !i.deleted && Number(i.day) === Number(selectedDay))
+      .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  };
 
   openModal(
-    '⚙️ CREM Go! 雲端同步與備份設定',
+    '✨ AI 智慧行程評估與加入',
+    `
+    <div id="aiModalRoot" style="display:flex;flex-direction:column;gap:12px;">
+      ${
+        !hasApiKey
+          ? `
+        <div class="ai-tip-banner is-ig" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span>🔑 尚未設定 Gemini API Key，請先至設定頁填入即可開始使用！</span>
+          <button type="button" class="btn btn-xs btn-primary" id="aiGoSettingsBtn">⚙️ 前往設定</button>
+        </div>
+      `
+          : `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-sub);background:var(--bg-page);padding:7px 11px;border-radius:12px;">
+          <span>🤖 模型：<strong>${esc(currentModel)}</strong>（含 429/503 自動降級備援＋Google 聯網查營業時間）</span>
+          <button type="button" class="btn btn-xs btn-ghost" id="aiGoSettingsBtn">⚙️ 切換模型</button>
+        </div>
+      `
+      }
+
+      <!-- Target Mode Switch -->
+      <div class="ai-mode-switch">
+        <button type="button" class="ai-mode-btn ${mode === 'itinerary' ? 'active' : ''}" data-ai-mode="itinerary">🗓️ 加入正式行程</button>
+        <button type="button" class="ai-mode-btn ${mode === 'planner' ? 'active' : ''}" data-ai-mode="planner" ${activeBranches.length === 0 ? 'disabled style="opacity:0.45;"' : ''}>🌿 加入預排方案</button>
+      </div>
+
+      <!-- Target Selectors -->
+      <div id="aiTargetSelectors" style="display:flex;flex-direction:column;gap:9px;"></div>
+
+      <!-- Existing Day Stops Context Pill -->
+      <div id="aiContextPill" style="font-size:12px;color:var(--sage-deep);background:var(--sage-soft);padding:7px 11px;border-radius:11px;font-weight:700;"></div>
+
+      <!-- Input Fields -->
+      <div class="form-group">
+        <label class="form-label">想評估的景點／餐廳文字、關鍵字或貼文內容</label>
+        <textarea class="form-control" id="aiInputText" placeholder="例如：想帶小朋友去「富士本栖湖渡假村」或「忍野八海」旁邊吃餺飥麵，貼上社群推薦文字、店名或直接 Ctrl+V 貼上截圖皆可..." style="min-height:82px;"></textarea>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">參考網址（YouTube / Google Maps / 部落格 / IG，選填）</label>
+        <input type="url" class="form-control" id="aiInputUrl" placeholder="https://www.youtube.com/watch?v=... 或部落格／地圖網址" />
+      </div>
+
+      <div id="aiUrlNoticeArea" style="display:flex;flex-direction:column;gap:6px;"></div>
+
+      <!-- Multi-Screenshot Upload & Paste Zone -->
+      <div class="form-group">
+        <label class="form-label">上傳或貼上多張截圖（自動壓縮至最長邊 1280px・JPEG 0.8，選填）</label>
+        <div class="ai-dropzone" id="aiImageDropzone">
+          <div style="font-size:20px;">📸</div>
+          <div style="font-size:12.8px;font-weight:800;color:var(--text-main);">點此選擇多張截圖、拖曳圖片至此，或直接貼上剪貼簿截圖</div>
+          <div style="font-size:11.5px;color:var(--text-sub);margin-top:2px;">支援 IG 貼文截圖、Google Maps 截圖、日文菜單或旅遊筆記截圖</div>
+          <input type="file" accept="image/*" multiple id="aiImageInput" class="hidden" />
+        </div>
+        <div class="ai-thumb-grid" id="aiThumbGrid"></div>
+      </div>
+
+      <button type="button" class="btn btn-ai-sparkle btn-block" id="aiRunEvalBtn">
+        ✨ 聯網查詢營業時間並評估一家四口自駕行程
+      </button>
+
+      <div id="aiStatusArea"></div>
+      <div id="aiResultsArea" style="display:flex;flex-direction:column;gap:11px;"></div>
+    </div>
+  `,
+    (body) => {
+      const targetWrap = body.querySelector('#aiTargetSelectors');
+      const contextPill = body.querySelector('#aiContextPill');
+      const textEl = body.querySelector('#aiInputText');
+      const urlEl = body.querySelector('#aiInputUrl');
+      const urlNoticeArea = body.querySelector('#aiUrlNoticeArea');
+      const dropzone = body.querySelector('#aiImageDropzone');
+      const fileInput = body.querySelector('#aiImageInput');
+      const thumbGrid = body.querySelector('#aiThumbGrid');
+      const runBtn = body.querySelector('#aiRunEvalBtn');
+      const statusArea = body.querySelector('#aiStatusArea');
+      const resultsArea = body.querySelector('#aiResultsArea');
+
+      const updateContextPill = () => {
+        const meta = getDayMeta(selectedDay);
+        const items = getContextExistingItems();
+        if (items.length === 0) {
+          contextPill.textContent = `📅 目標日期：${meta.fullLabel}・目前尚無既有行程，AI 將主動建議最佳抵達時段。`;
+        } else {
+          const names = items.slice(0, 4).map((i) => `${i.time || ''} ${i.title}`).join(' → ');
+          contextPill.textContent = `📅 目標日期：${meta.fullLabel}・將一併附上當天既有 ${items.length} 筆行程供順路度判斷（${names}${items.length > 4 ? '…' : ''}）`;
+        }
+      };
+
+      const renderTargetSelectors = () => {
+        if (mode === 'itinerary') {
+          targetWrap.innerHTML = `
+            <div class="form-group">
+              <label class="form-label">選擇目標天數（自動帶出日期與星期幾，供查公休日）</label>
+              <select class="form-control" id="aiTargetDaySel">${buildDayOptionsHtml(selectedDay)}</select>
+            </div>
+          `;
+          targetWrap.querySelector('#aiTargetDaySel').addEventListener('change', (e) => {
+            selectedDay = Number(e.target.value) || 1;
+            updateContextPill();
+            if (evalResult) renderResults();
+          });
+        } else {
+          const curBr = activeBranches.find((b) => b.id === selectedBranchId) || activeBranches[0];
+          if (curBr) {
+            selectedBranchId = curBr.id;
+            if (!curBr.plans.some((p) => p.id === selectedPlanId)) {
+              selectedPlanId = curBr.selectedPlanId || curBr.plans[0]?.id || '';
+            }
+          }
+          const planOptionsHtml = (curBr?.plans || [])
+            .map(
+              (p) =>
+                `<option value="${esc(p.id)}" ${p.id === selectedPlanId ? 'selected' : ''}>${esc(p.code)}：${esc(p.title)}</option>`
+            )
+            .join('');
+
+          targetWrap.innerHTML = `
+            <div class="form-row-2">
+              <div class="form-group">
+                <label class="form-label">選擇分支決策點</label>
+                <select class="form-control" id="aiBranchSel">
+                  ${activeBranches
+                    .map(
+                      (b) =>
+                        `<option value="${esc(b.id)}" ${b.id === selectedBranchId ? 'selected' : ''}>Day ${b.afterDay} 後・${esc(b.decisionTitle)}</option>`
+                    )
+                    .join('')}
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">選擇預排方案</label>
+                <select class="form-control" id="aiPlanSel">${planOptionsHtml}</select>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">目標天數（自動帶出日期與星期幾）</label>
+              <select class="form-control" id="aiTargetDaySel">${buildDayOptionsHtml(selectedDay)}</select>
+            </div>
+          `;
+
+          targetWrap.querySelector('#aiBranchSel').addEventListener('change', (e) => {
+            selectedBranchId = e.target.value;
+            const br = activeBranches.find((b) => b.id === selectedBranchId);
+            selectedPlanId = br?.selectedPlanId || br?.plans?.[0]?.id || '';
+            if (br?.targetDays?.[0]) selectedDay = Number(br.targetDays[0]);
+            renderTargetSelectors();
+            updateContextPill();
+            if (evalResult) renderResults();
+          });
+          targetWrap.querySelector('#aiPlanSel').addEventListener('change', (e) => {
+            selectedPlanId = e.target.value;
+            updateContextPill();
+            if (evalResult) renderResults();
+          });
+          targetWrap.querySelector('#aiTargetDaySel').addEventListener('change', (e) => {
+            selectedDay = Number(e.target.value) || 1;
+            updateContextPill();
+            if (evalResult) renderResults();
+          });
+        }
+        updateContextPill();
+      };
+
+      const updateUrlNotices = () => {
+        const combined = `${textEl.value || ''}\n${urlEl.value || ''}`;
+        const notices = [];
+        if (containsInstagramUrl(combined)) {
+          notices.push(
+            `<div class="ai-tip-banner is-ig">📸 偵測到 <strong>Instagram</strong> 連結！因 IG 登入牆限制，建議直接截圖貼文／地圖資訊並從下方上傳或貼上截圖，AI 辨識會更完整準確喔！</div>`
+          );
+        }
+        const yts = extractYouTubeUrls(combined);
+        if (yts.length > 0) {
+          notices.push(
+            `<div class="ai-tip-banner is-yt">🎬 偵測到 ${yts.length} 個公開 <strong>YouTube</strong> 連結，將優先透過 Gemini 影片直讀解析（若受限自動降級 Google 搜尋）。</div>`
+          );
+        }
+        urlNoticeArea.innerHTML = notices.join('');
+      };
+
+      const renderThumbs = () => {
+        thumbGrid.innerHTML = uploadedImages
+          .map(
+            (img) => `
+          <div class="ai-thumb-item">
+            <img src="${img.dataUrl}" alt="${esc(img.name)}" />
+            <span class="ai-thumb-size">${img.sizeKB}KB</span>
+            <button type="button" class="ai-thumb-remove" data-rm-ai-img="${esc(img.id)}" aria-label="移除圖片">✕</button>
+          </div>
+        `
+          )
+          .join('');
+        thumbGrid.querySelectorAll('[data-rm-ai-img]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const idx = uploadedImages.findIndex((i) => i.id === btn.dataset.rmAiImg);
+            if (idx >= 0) {
+              uploadedImages.splice(idx, 1);
+              renderThumbs();
+            }
+          });
+        });
+      };
+
+      const addImageFiles = async (fileList) => {
+        const files = Array.from(fileList || []).filter((f) => f && f.type && f.type.startsWith('image/'));
+        if (files.length === 0) return;
+        for (const f of files) {
+          if (uploadedImages.length >= 6) {
+            showToast('單次最多附加 6 張截圖');
+            break;
+          }
+          try {
+            const compressed = await compressImageFileToJpeg(f, 1280, 0.8);
+            uploadedImages.push(compressed);
+          } catch (err) {
+            showToast(`⚠️ 圖片壓縮略過：${err.message}`);
+          }
+        }
+        renderThumbs();
+        showToast(`📸 已附加 ${uploadedImages.length} 張壓縮截圖`);
+      };
+
+      const renderResults = () => {
+        if (!evalResult || !Array.isArray(evalResult.places)) {
+          resultsArea.innerHTML = '';
+          return;
+        }
+        const meta = getDayMeta(selectedDay);
+        let targetBtnLabel = `正式行程 Day ${selectedDay}`;
+        if (mode === 'planner') {
+          const br = activeBranches.find((b) => b.id === selectedBranchId);
+          const pl = br?.plans?.find((p) => p.id === selectedPlanId);
+          targetBtnLabel = `預排 ${pl?.code || '方案'}（Day ${selectedDay}）`;
+        }
+
+        const lightLabel = {
+          ok: '🟢 綠燈・適合前往',
+          warn: '🟡 黃燈・建議留意',
+          danger: '🔴 紅燈・高風險警告'
+        };
+
+        resultsArea.innerHTML = `
+          <div class="card card-cream" style="padding:12px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:5px;">
+              <span class="badge badge-sage">✨ 評估完成・${esc(evalResult.modelUsed)}${evalResult.usedFallbackModel ? '（自動備援）' : ''}</span>
+              <span class="badge badge-coral">${esc(meta.fullLabel)}</span>
+            </div>
+            <div style="font-size:13px;font-weight:700;color:var(--text-main);">${esc(evalResult.overallSummary)}</div>
+            ${
+              evalResult.youtubeDegraded
+                ? `<div style="font-size:11.5px;color:var(--text-sub);margin-top:4px;">ℹ️ YouTube 影片已自動降級透過 Google 搜尋查核重點地點。</div>`
+                : ''
+            }
+          </div>
+
+          ${evalResult.places
+            .map((p, idx) => {
+              const checkedAttr = p.status === 'danger' ? '' : 'checked';
+              return `
+            <article class="ai-place-card status-${p.status}" data-ai-card-idx="${idx}">
+              <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+                <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;flex:1;min-width:0;">
+                  <input type="checkbox" class="ai-place-chk" data-place-idx="${idx}" ${checkedAttr} style="width:18px;height:18px;margin-top:2px;accent-color:var(--coral);flex-shrink:0;" />
+                  <div style="min-width:0;">
+                    <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:3px;">
+                      <span class="ai-light-pill status-${p.status}">${lightLabel[p.status] || lightLabel.warn}</span>
+                      <span class="badge badge-cream">${esc(p.category)}</span>
+                      <span class="badge badge-cream">⏳ ${esc(p.stayDuration)}</span>
+                    </div>
+                    <div style="font-size:15.5px;font-weight:900;color:var(--text-main);">${esc(p.name)}</div>
+                  </div>
+                </label>
+                <div style="flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;gap:3px;">
+                  <span style="font-size:10.5px;font-weight:800;color:var(--text-sub);">建議時段</span>
+                  <input type="time" class="form-control ai-place-time" data-place-idx="${idx}" value="${esc(p.suggestedTime)}" style="padding:4px 6px;font-size:13px;font-weight:800;width:96px;" />
+                </div>
+              </div>
+
+              <div style="font-size:12.6px;font-weight:800;color:${p.status === 'danger' ? 'var(--alert-deep)' : p.status === 'warn' ? 'var(--amber-text)' : 'var(--sage-deep)'};">
+                ${p.status === 'danger' ? '🚨' : p.status === 'warn' ? '⚠️' : '✅'} ${esc(p.statusReason)}
+              </div>
+
+              <div class="ai-hours-grid">
+                <div><strong>🕒 營業時間：</strong>${esc(p.businessHours)}</div>
+                <div><strong>🚫 公休日（定休日）：</strong>${esc(p.closedDays)}</div>
+                <div><strong>⏱️ 最後入場／L.O.：</strong>${esc(p.lastOrderOrEntry)}</div>
+                <div><strong>📞 是否需預約：</strong>${esc(p.reservationRequired)}</div>
+                <div><strong>📍 地址：</strong>${esc(p.address)}</div>
+              </div>
+
+              <div class="ai-family-box">
+                <div style="font-weight:900;color:var(--sage-deep);">👨‍👩‍👧‍👦 一家四口自駕親子評估</div>
+                <div><strong>🅿️ 停車難度：</strong>${esc(p.familyAssessment.parking)}</div>
+                <div><strong>🛞 推車／幼兒友善：</strong>${esc(p.familyAssessment.strollerAndKids)}</div>
+                <div><strong>🚗 車程順路度：</strong>${esc(p.familyAssessment.routeSmoothness)}</div>
+              </div>
+
+              ${p.notes ? `<div style="font-size:12.3px;color:var(--text-sub);">📝 ${esc(p.notes)}</div>` : ''}
+
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <a class="btn btn-xs btn-sage" href="${esc(p.googleMapsCheckUrl)}" target="_blank" rel="noopener">🗺️ Google Maps 複查營業與位置</a>
+                ${p.mapCode ? `<span class="badge badge-coral">MC ${esc(p.mapCode)}</span>` : ''}
+              </div>
+            </article>
+          `;
+            })
+            .join('')}
+
+          ${
+            evalResult.sources && evalResult.sources.length > 0
+              ? `
+            <div style="font-size:11.5px;color:var(--text-sub);background:var(--bg-page);padding:8px 10px;border-radius:10px;">
+              <div style="font-weight:800;margin-bottom:3px;">🔎 Google 聯網參考來源：</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                ${evalResult.sources
+                  .map(
+                    (s) =>
+                      `<a href="${esc(s.uri)}" target="_blank" rel="noopener" style="text-decoration:underline;font-size:11.5px;">${esc(s.title).slice(0, 32)}</a>`
+                  )
+                  .join('・')}
+              </div>
+            </div>
+          `
+              : ''
+          }
+
+          <button type="button" class="btn btn-primary btn-block" id="aiConfirmAddBtn">
+            ➕ 一鍵加入勾選地點至「${esc(targetBtnLabel)}」
+          </button>
+        `;
+
+        const updateConfirmBtnText = () => {
+          const cnt = resultsArea.querySelectorAll('.ai-place-chk:checked').length;
+          const btn = resultsArea.querySelector('#aiConfirmAddBtn');
+          if (!btn) return;
+          btn.disabled = cnt === 0;
+          btn.textContent =
+            cnt > 0
+              ? `➕ 一鍵加入勾選的 ${cnt} 個地點至「${targetBtnLabel}」`
+              : '請至少勾選 1 個地點以加入行程';
+        };
+        updateConfirmBtnText();
+
+        resultsArea.querySelectorAll('.ai-place-chk').forEach((chk) => {
+          chk.addEventListener('change', updateConfirmBtnText);
+        });
+
+        resultsArea.querySelector('#aiConfirmAddBtn')?.addEventListener('click', () => {
+          const checkedBoxes = Array.from(resultsArea.querySelectorAll('.ai-place-chk:checked'));
+          if (checkedBoxes.length === 0) return;
+
+          const ts = nowIso();
+          let addedCount = 0;
+
+          if (mode === 'planner') {
+            const br = (state.routePlanner?.branches || []).find((b) => b.id === selectedBranchId && !b.deleted);
+            const pl = br?.plans?.find((p) => p.id === selectedPlanId);
+            if (!br || !pl) {
+              showToast('找不到目標預排方案，請重新選擇');
+              return;
+            }
+            if (!Array.isArray(pl.items)) pl.items = [];
+
+            for (const box of checkedBoxes) {
+              const idx = Number(box.dataset.placeIdx);
+              const place = evalResult.places[idx];
+              if (!place) continue;
+              const customTime = resultsArea.querySelector(`.ai-place-time[data-place-idx="${idx}"]`)?.value || place.suggestedTime;
+              const itemPayload = buildItineraryPayloadFromAiPlace(place, selectedDay, customTime);
+              pl.items.push(itemPayload);
+              addedCount++;
+            }
+
+            pl.items.sort((a, b) => (Number(a.day) - Number(b.day)) || (a.time || '').localeCompare(b.time || ''));
+            if (!Array.isArray(pl.days)) pl.days = [];
+            if (!pl.days.includes(Number(selectedDay))) {
+              pl.days.push(Number(selectedDay));
+              pl.days.sort((a, b) => a - b);
+            }
+            pl.updatedAt = ts;
+            br.updatedAt = ts;
+            state.routePlanner.updatedAt = ts;
+
+            commitState(true);
+            closeModal();
+            switchTab('planner');
+            showToast(`✨ 已加入 ${addedCount} 個 AI 評估地點至預排「${pl.code}」並觸發同步！`);
+          } else {
+            for (const box of checkedBoxes) {
+              const idx = Number(box.dataset.placeIdx);
+              const place = evalResult.places[idx];
+              if (!place) continue;
+              const customTime = resultsArea.querySelector(`.ai-place-time[data-place-idx="${idx}"]`)?.value || place.suggestedTime;
+              const itemPayload = buildItineraryPayloadFromAiPlace(place, selectedDay, customTime);
+              state.itinerary.push({
+                id: generateId('itin'),
+                ...itemPayload,
+                visited: false,
+                updatedAt: ts,
+                deleted: false
+              });
+              addedCount++;
+            }
+
+            ui.selectedDay = Number(selectedDay);
+            commitState(true);
+            closeModal();
+            switchTab('itinerary');
+            showToast(`✨ 已加入 ${addedCount} 個 AI 評估地點至「正式行程 Day ${selectedDay}」並觸發同步！`);
+          }
+        });
+      };
+
+      // Mode Switch Events
+      body.querySelectorAll('[data-ai-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextMode = btn.dataset.aiMode;
+          if (nextMode === 'planner' && activeBranches.length === 0) return;
+          mode = nextMode;
+          body.querySelectorAll('[data-ai-mode]').forEach((b) => b.classList.toggle('active', b.dataset.aiMode === mode));
+          renderTargetSelectors();
+          if (evalResult) renderResults();
+        });
+      });
+
+      body.querySelector('#aiGoSettingsBtn')?.addEventListener('click', () => {
+        openSettingsModal('ai');
+      });
+
+      textEl.addEventListener('input', updateUrlNotices);
+      urlEl.addEventListener('input', updateUrlNotices);
+
+      // Click / Drag & Drop / Paste images
+      dropzone.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', (e) => {
+        addImageFiles(e.target.files);
+        fileInput.value = '';
+      });
+      dropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropzone.classList.add('dragover');
+      });
+      dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+      dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('dragover');
+        if (e.dataTransfer?.files) addImageFiles(e.dataTransfer.files);
+      });
+      body.addEventListener('paste', (e) => {
+        const items = Array.from(e.clipboardData?.items || []);
+        const imageFiles = items
+          .filter((it) => it.kind === 'file' && it.type.startsWith('image/'))
+          .map((it) => it.getAsFile())
+          .filter(Boolean);
+        if (imageFiles.length > 0) {
+          addImageFiles(imageFiles);
+        }
+      });
+
+      // Run Evaluation
+      runBtn.addEventListener('click', async () => {
+        if (isLoading) return;
+        const userText = textEl.value.trim();
+        const userUrl = urlEl.value.trim();
+        if (!userText && !userUrl && uploadedImages.length === 0) {
+          showToast('請至少輸入景點文字、貼上網址或上傳一張截圖喔！');
+          return;
+        }
+        const apiKey = (state.integrations?.geminiApiKey || '').trim();
+        if (!apiKey) {
+          showToast('🔑 請先至設定頁填入您的 Gemini API Key');
+          openSettingsModal('ai');
+          return;
+        }
+
+        isLoading = true;
+        runBtn.disabled = true;
+        runBtn.textContent = '⏳ AI 聯網查核中，請稍候...';
+        evalResult = null;
+        resultsArea.innerHTML = '';
+        statusArea.innerHTML = `<div class="ai-status-box is-loading">✨ 正在呼叫 Gemini 聯網查詢營業時間與評估順路度...</div>`;
+
+        const meta = getDayMeta(selectedDay);
+        const existingDayItems = getContextExistingItems();
+        const info = state.tripInfo || {};
+        const familyDesc = `${info.adults || 2} 大 ${info.children || 2} 小（${info.childAgesNote || '一家四口含幼兒推車自駕'}）`;
+
+        try {
+          evalResult = await evaluateItineraryWithGemini({
+            apiKey,
+            preferredModel: state.integrations?.geminiModel || DEFAULT_GEMINI_MODEL,
+            targetDay: selectedDay,
+            targetDateStr: meta.isoDate,
+            targetWeekdayLabel: meta.weekdayLabel,
+            existingDayItems,
+            userText,
+            userUrl,
+            images: uploadedImages,
+            tripTitle: info.title,
+            familyDesc,
+            onProgress: (msg) => {
+              statusArea.innerHTML = `<div class="ai-status-box is-loading">${esc(msg)}</div>`;
+            }
+          });
+          statusArea.innerHTML = '';
+          renderResults();
+        } catch (err) {
+          statusArea.innerHTML = `<div class="ai-status-box is-error">${esc(err.message || 'AI 評估發生錯誤')}</div>`;
+        } finally {
+          isLoading = false;
+          runBtn.disabled = false;
+          runBtn.textContent = '✨ 重新聯網查詢並評估';
+        }
+      });
+
+      renderTargetSelectors();
+      updateUrlNotices();
+    }
+  );
+}
+
+function openSettingsModal(focusSection = null) {
+  const cfg = syncManager.loadConfig();
+  const cfgJsonText = cfg.firebaseConfig ? JSON.stringify(cfg.firebaseConfig, null, 2) : '';
+  const integ = state.integrations || {
+    calendarUrl: '',
+    calendarToken: '',
+    geminiApiKey: '',
+    geminiModel: DEFAULT_GEMINI_MODEL
+  };
+
+  openModal(
+    '⚙️ CREM Go! 雲端同步、日曆與 AI 設定',
     `
     <div style="display:flex;flex-direction:column;gap:14px;">
       <!-- Current Sync Status -->
@@ -4120,6 +4981,55 @@ function openSettingsModal() {
         </div>
       </form>
 
+      <!-- Google Calendar Apps Script Bridge (Optional) -->
+      <form id="calendarSettingsForm" style="display:flex;flex-direction:column;gap:10px;border:1.5px solid var(--border-soft);border-radius:16px;padding:13px;">
+        <div style="font-weight:900;font-size:15px;">📅 Google 日曆自動同步（Apps Script 橋接・選填）</div>
+        <p style="margin:0;font-size:12px;color:var(--text-sub);">設定後，新增／編輯／刪除訂房免費取消期限、入住退房、租車與接送日期時將自動同步至您的 Google 日曆，並透過 Firestore 同步給另一支手機（絕不寫死在程式碼中）。</p>
+        <div class="form-group">
+          <label class="form-label">Google 日曆同步網址（Apps Script Web App URL）</label>
+          <input type="url" class="form-control" id="calBridgeUrl" value="${esc(integ.calendarUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" />
+        </div>
+        <div class="form-group">
+          <label class="form-label">日曆同步暗號（Token）</label>
+          <div class="secret-input-wrap">
+            <input type="password" class="form-control" id="calBridgeToken" value="${esc(integ.calendarToken || '')}" placeholder="自訂驗證暗號（與 Apps Script 一致）" />
+            <button type="button" class="btn btn-xs btn-cream" data-toggle-secret="calBridgeToken">👁️</button>
+          </div>
+        </div>
+        <div class="form-row-2">
+          <button type="submit" class="btn btn-primary">💾 儲存日曆設定</button>
+          <button type="button" class="btn btn-sage" id="testCalBridgeBtn">🧪 測試連線</button>
+        </div>
+        <div id="calTestStatus"></div>
+        <details style="font-size:12px;color:var(--text-sub);">
+          <summary style="cursor:pointer;font-weight:800;color:var(--text-main);">📖 如何建立個人 Apps Script 橋接？（1 分鐘免費設定）</summary>
+          <div style="margin-top:6px;line-height:1.5;">
+            1. 前往 script.google.com 建立新專案，貼上以下程式碼並修改 <code>SECRET_TOKEN</code>。<br>
+            2. 點右上角「部署 → 新增部署 → 網頁應用程式」，執行身分選「我」，誰可以存取選「所有人」，複製網址貼到上方即可。
+          </div>
+          <div class="code-preview-box">${esc(APPS_SCRIPT_TEMPLATE)}</div>
+          <button type="button" class="btn btn-xs btn-outline" id="copyAppsScriptBtn" style="margin-top:6px;">📋 複製 Apps Script 範例碼</button>
+        </details>
+      </form>
+
+      <!-- Gemini AI Smart Planner Settings (Optional) -->
+      <form id="aiSettingsForm" style="display:flex;flex-direction:column;gap:10px;border:1.5px solid var(--border-soft);border-radius:16px;padding:13px;">
+        <div style="font-weight:900;font-size:15px;">✨ AI 智慧行程評估（Gemini API・選填）</div>
+        <p style="margin:0;font-size:12px;color:var(--text-sub);">填入您的 Google AI Studio Gemini API Key，即可在行程頁與預排頁使用「✨ AI 評估加入」自動聯網查營業時間、公休日與一家四口自駕順路度。設定僅存本機與您的 Firestore 房間。</p>
+        <div class="form-group">
+          <label class="form-label">Gemini API Key（密碼遮罩保護）</label>
+          <div class="secret-input-wrap">
+            <input type="password" class="form-control" id="geminiApiKeyInput" value="${esc(integ.geminiApiKey || '')}" placeholder="AIza..." autocomplete="off" />
+            <button type="button" class="btn btn-xs btn-cream" data-toggle-secret="geminiApiKeyInput">👁️</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Gemini 模型名稱（預設 ${DEFAULT_GEMINI_MODEL}，遇 429/503 自動降級備援）</label>
+          <input type="text" class="form-control" id="geminiModelInput" value="${esc(integ.geminiModel || DEFAULT_GEMINI_MODEL)}" placeholder="${DEFAULT_GEMINI_MODEL}" />
+        </div>
+        <button type="submit" class="btn btn-ai-sparkle btn-block">💾 儲存 AI 設定</button>
+      </form>
+
       <!-- Manual JSON Backup & Transfer -->
       <div style="border:1.5px solid var(--border-soft);border-radius:16px;padding:13px;display:flex;flex-direction:column;gap:10px;">
         <div style="font-weight:900;font-size:15px;">📦 手動 JSON 備份與無網路雙端互通</div>
@@ -4149,6 +5059,24 @@ function openSettingsModal() {
     </div>
   `,
     (body) => {
+      // Secret visibility toggles
+      body.querySelectorAll('[data-toggle-secret]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = body.querySelector(`#${btn.dataset.toggleSecret}`);
+          if (!target) return;
+          const isPwd = target.type === 'password';
+          target.type = isPwd ? 'text' : 'password';
+          btn.textContent = isPwd ? '🙈' : '👁️';
+        });
+      });
+
+      // Scroll to requested section if opened from Calendar / AI prompt
+      if (focusSection === 'calendar') {
+        setTimeout(() => body.querySelector('#calendarSettingsForm')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+      } else if (focusSection === 'ai') {
+        setTimeout(() => body.querySelector('#aiSettingsForm')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+      }
+
       body.querySelector('#firebaseSyncForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const roomId = body.querySelector('#syncRoomId').value.trim();
@@ -4177,6 +5105,62 @@ function openSettingsModal() {
         syncManager.disableSync();
         showToast('已切回純本機離線優先模式');
         closeModal();
+      });
+
+      // Google Calendar Bridge Save & Test
+      const saveCalendarInputs = () => {
+        const url = body.querySelector('#calBridgeUrl').value.trim();
+        const token = body.querySelector('#calBridgeToken').value.trim();
+        state.integrations = saveLocalIntegrations({
+          ...(state.integrations || {}),
+          calendarUrl: url,
+          calendarToken: token,
+          updatedAt: nowIso()
+        });
+        commitState(true);
+        return { url, token };
+      };
+
+      body.querySelector('#calendarSettingsForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const { url } = saveCalendarInputs();
+        showToast(url ? '📅 已儲存 Google 日曆同步設定（並同步至房間）' : '📅 已清除 Google 日曆同步網址');
+      });
+
+      body.querySelector('#testCalBridgeBtn').addEventListener('click', async () => {
+        const { url, token } = saveCalendarInputs();
+        const box = body.querySelector('#calTestStatus');
+        if (!url) {
+          box.innerHTML = `<div class="ai-status-box is-error">⚠️ 請先填入 Google 日曆同步網址（Apps Script URL）</div>`;
+          return;
+        }
+        box.innerHTML = `<div class="ai-status-box is-loading">🧪 正在測試 Apps Script 日曆橋接連線...</div>`;
+        try {
+          const res = await testCalendarConnection(url, token);
+          box.innerHTML = `<div class="ai-tip-banner is-yt">${esc(res.message)}</div>`;
+          showToast('✅ Google 日曆橋接測試成功！');
+        } catch (err) {
+          box.innerHTML = `<div class="ai-status-box is-error">❌ ${esc(err.message)}</div>`;
+        }
+      });
+
+      body.querySelector('#copyAppsScriptBtn')?.addEventListener('click', () => {
+        copyText(APPS_SCRIPT_TEMPLATE, 'Apps Script 範例碼');
+      });
+
+      // Gemini AI Settings Save
+      body.querySelector('#aiSettingsForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const apiKey = body.querySelector('#geminiApiKeyInput').value.trim();
+        const model = body.querySelector('#geminiModelInput').value.trim() || DEFAULT_GEMINI_MODEL;
+        state.integrations = saveLocalIntegrations({
+          ...(state.integrations || {}),
+          geminiApiKey: apiKey,
+          geminiModel: model,
+          updatedAt: nowIso()
+        });
+        commitState(true);
+        showToast(apiKey ? `✨ 已儲存 Gemini AI 設定（模型：${model}）` : '✨ 已更新 AI 設定');
       });
 
       body.querySelector('#exportJsonFileBtn').addEventListener('click', () => {
@@ -4222,8 +5206,10 @@ function openSettingsModal() {
       });
 
       body.querySelector('#clearDemoBtn').addEventListener('click', () => {
-        if (confirm('確定要清空所有示範行程、地標與飯店，從空白開始規劃新旅程嗎？')) {
+        if (confirm('確定要清空所有示範行程、地標與飯店，從空白開始規劃新旅程嗎？（已設定的日曆與 AI 金鑰會自動保留）')) {
+          const keepInteg = state.integrations;
           state = createEmptyState();
+          if (keepInteg) state.integrations = keepInteg;
           ui.selectedDay = 1;
           commitState(true);
           if (ui.leafletMap) syncMapMarkers(false);
@@ -4233,8 +5219,10 @@ function openSettingsModal() {
       });
 
       body.querySelector('#reloadDemoBtn').addEventListener('click', () => {
-        if (confirm('確定要重新載入「富士山 5 天 4 夜親子自駕」示範資料嗎？目前資料將被覆蓋。')) {
+        if (confirm('確定要重新載入「富士山 5 天 4 夜親子自駕」示範資料嗎？目前資料將被覆蓋（已設定的日曆與 AI 金鑰會保留）。')) {
+          const keepInteg = state.integrations;
           state = createDemoState();
+          if (keepInteg) state.integrations = keepInteg;
           ui.selectedDay = 1;
           commitState(true);
           if (ui.leafletMap) syncMapMarkers(true);
@@ -4303,7 +5291,7 @@ function initApp() {
   document.getElementById('globalSosBtn')?.addEventListener('click', activateGlobalSos);
 
   // Settings & Top-Left Brand Logo -> ALWAYS returns to Home & resets scroll to top
-  document.getElementById('openSettingsBtn')?.addEventListener('click', openSettingsModal);
+  document.getElementById('openSettingsBtn')?.addEventListener('click', () => openSettingsModal());
   document.getElementById('brandLogoHome')?.addEventListener('click', goHome);
 
   // Window Resize listener for Leaflet map (Fold 8 fold/unfold + rotation)

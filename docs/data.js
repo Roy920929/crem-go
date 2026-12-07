@@ -4,8 +4,51 @@
  * Supports Offline-First localStorage + Last-Write-Wins (LWW) Cloud Sync
  */
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 export const STORAGE_KEY = 'cremgo_fuji_state_v1';
+export const INTEGRATIONS_STORAGE_KEY = 'cremgo_integrations_v1';
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
+export function createDefaultIntegrations(ts = '') {
+  return {
+    calendarUrl: '',
+    calendarToken: '',
+    geminiApiKey: '',
+    geminiModel: DEFAULT_GEMINI_MODEL,
+    updatedAt: ts || '1970-01-01T00:00:00.000Z'
+  };
+}
+
+export function loadLocalIntegrations() {
+  try {
+    const raw = localStorage.getItem(INTEGRATIONS_STORAGE_KEY);
+    if (!raw) return createDefaultIntegrations();
+    const parsed = JSON.parse(raw);
+    return {
+      ...createDefaultIntegrations(),
+      ...(parsed && typeof parsed === 'object' ? parsed : {}),
+      geminiModel: (parsed?.geminiModel || '').trim() || DEFAULT_GEMINI_MODEL
+    };
+  } catch {
+    return createDefaultIntegrations();
+  }
+}
+
+export function saveLocalIntegrations(integrations) {
+  try {
+    const clean = {
+      calendarUrl: (integrations?.calendarUrl || '').trim(),
+      calendarToken: (integrations?.calendarToken || '').trim(),
+      geminiApiKey: (integrations?.geminiApiKey || '').trim(),
+      geminiModel: (integrations?.geminiModel || '').trim() || DEFAULT_GEMINI_MODEL,
+      updatedAt: integrations?.updatedAt || nowIso()
+    };
+    localStorage.setItem(INTEGRATIONS_STORAGE_KEY, JSON.stringify(clean));
+    return clean;
+  } catch {
+    return integrations;
+  }
+}
 
 export const PLAN_COLOR_PALETTE = [
   { hex: '#E8927C', name: '蜜桃珊瑚' },
@@ -436,12 +479,14 @@ export function createDemoState() {
         pickupTime: `${startDate} 14:15`,
         returnBranch: '羽田機場店（還車前 3km 加滿油）',
         returnTime: `${endDate} 14:45`,
+        freeCancelDate: addDaysStr(10),
         fuelType: 'Regular 無鉛汽油（紅色油槍 ⛽）',
         etcNote: '已加租 ETC 卡（中央道／東名高速走紫色 ETC 專用道，回程門市一併結算）',
         childSeatConfirmed: true,
         childSeatDetail: '已預約幼兒安全汽座 × 1（請取車時現場試裝確認 ISOFIX 穩固）',
         emergencyPhone: '0120-010-789（24H 中文道路救援）',
-        bookingRef: 'TRC-2026-88419'
+        bookingRef: 'TRC-2026-88419',
+        calendarEvents: {}
       }
     },
 
@@ -1218,7 +1263,8 @@ export function createDemoState() {
     ],
 
     smartPackingDismissed: [], // 紀錄使用者點擊「忽略」的智慧推薦 ID
-    routePlanner: createDemoRoutePlanner(ts)
+    routePlanner: createDemoRoutePlanner(ts),
+    integrations: loadLocalIntegrations()
   };
 }
 
@@ -1848,12 +1894,14 @@ export function createEmptyState() {
         pickupTime: '',
         returnBranch: '',
         returnTime: '',
+        freeCancelDate: '',
         fuelType: 'Regular 無鉛汽油（紅色油槍 ⛽）',
         etcNote: '',
         childSeatConfirmed: false,
         childSeatDetail: '',
         emergencyPhone: '',
-        bookingRef: ''
+        bookingRef: '',
+        calendarEvents: {}
       }
     },
     itinerary: [],
@@ -1867,7 +1915,8 @@ export function createEmptyState() {
       { id: generateId('pack'), text: '台灣汽車駕照正本＋日文譯本', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false }
     ],
     smartPackingDismissed: [],
-    routePlanner: createEmptyRoutePlanner(ts)
+    routePlanner: createEmptyRoutePlanner(ts),
+    integrations: loadLocalIntegrations()
   };
 }
 
@@ -1899,6 +1948,9 @@ export function saveLocalState(state) {
   try {
     state.updatedAt = nowIso();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (state.integrations && typeof state.integrations === 'object') {
+      saveLocalIntegrations(state.integrations);
+    }
   } catch (err) {
     console.error('儲存本機資料失敗:', err);
   }
@@ -1921,16 +1973,46 @@ export function normalizeState(raw) {
     airportTransfer: {
       ...fallback.tripInfo.airportTransfer,
       ...(raw.tripInfo?.airportTransfer || {}),
-      outbound: { ...fallback.tripInfo.airportTransfer.outbound, ...(raw.tripInfo?.airportTransfer?.outbound || {}) },
-      return: { ...fallback.tripInfo.airportTransfer.return, ...(raw.tripInfo?.airportTransfer?.return || {}) }
+      outbound: {
+        ...fallback.tripInfo.airportTransfer.outbound,
+        ...(raw.tripInfo?.airportTransfer?.outbound || {}),
+        calendarEvents: { ...(raw.tripInfo?.airportTransfer?.outbound?.calendarEvents || {}) }
+      },
+      return: {
+        ...fallback.tripInfo.airportTransfer.return,
+        ...(raw.tripInfo?.airportTransfer?.return || {}),
+        calendarEvents: { ...(raw.tripInfo?.airportTransfer?.return?.calendarEvents || {}) }
+      }
     },
-    carRental: { ...fallback.tripInfo.carRental, ...(raw.tripInfo?.carRental || {}) }
+    carRental: {
+      ...fallback.tripInfo.carRental,
+      ...(raw.tripInfo?.carRental || {}),
+      calendarEvents: { ...(raw.tripInfo?.carRental?.calendarEvents || {}) }
+    }
   };
   for (const key of ['itinerary', 'mapPins', 'accommodation', 'restaurants', 'shoppingPlaces', 'shoppingList', 'packingList']) {
     if (!Array.isArray(s[key])) s[key] = [];
   }
+  s.accommodation = s.accommodation.map((h) => ({
+    ...h,
+    calendarEvents: h && typeof h.calendarEvents === 'object' ? { ...h.calendarEvents } : {}
+  }));
   if (!Array.isArray(s.smartPackingDismissed)) s.smartPackingDismissed = [];
   if (typeof s.exchangeRate !== 'number' || Number.isNaN(s.exchangeRate)) s.exchangeRate = 0.215;
+
+  // 整合設定（Google 日曆 Apps Script 與 Gemini AI）：嚴禁寫死金鑰，由本機與 Firestore 房間同步
+  const localInt = loadLocalIntegrations();
+  const rawInt = raw?.integrations && typeof raw.integrations === 'object' ? raw.integrations : null;
+  const chosenInt = rawInt ? pickNewer(localInt, rawInt) : localInt;
+  s.integrations = {
+    ...createDefaultIntegrations(),
+    ...(chosenInt || {}),
+    calendarUrl: (chosenInt?.calendarUrl || '').trim(),
+    calendarToken: (chosenInt?.calendarToken || '').trim(),
+    geminiApiKey: (chosenInt?.geminiApiKey || '').trim(),
+    geminiModel: (chosenInt?.geminiModel || '').trim() || DEFAULT_GEMINI_MODEL,
+    updatedAt: chosenInt?.updatedAt || '1970-01-01T00:00:00.000Z'
+  };
 
   // 升級相容：若舊版資料沒有 routePlanner，自動補入示範預排分支；若有舊版 {A, B} 物件則無痛轉為動態 plans 陣列
   if (!s.routePlanner || typeof s.routePlanner !== 'object' || !Array.isArray(s.routePlanner.branches)) {
@@ -2001,6 +2083,8 @@ export function mergeStatesLWW(localState, remoteState) {
     branches: mergeArrayLWW(local.routePlanner?.branches || [], remote.routePlanner?.branches || [])
   };
 
+  const mergedIntegrations = pickNewer(local.integrations, remote.integrations);
+
   return normalizeState({
     schemaVersion: SCHEMA_VERSION,
     isDemo: newerTop.isDemo,
@@ -2015,7 +2099,8 @@ export function mergeStatesLWW(localState, remoteState) {
     shoppingList: mergeArrayLWW(local.shoppingList, remote.shoppingList),
     packingList: mergeArrayLWW(local.packingList, remote.packingList),
     smartPackingDismissed: Array.from(dismissedSet),
-    routePlanner: mergedRoutePlanner
+    routePlanner: mergedRoutePlanner,
+    integrations: mergedIntegrations
   });
 }
 

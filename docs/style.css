@@ -981,6 +981,12 @@ a {
   z-index: 1;
 }
 
+.leaflet-map-container.leaflet-container {
+  width: 100% !important;
+  max-width: 100% !important;
+  z-index: 1;
+}
+
 .map-sidebar .scroll-pills {
   width: 100%;
   max-width: 100%;
@@ -2124,4 +2130,294 @@ textarea.form-control {
   .finger-grid {
     grid-template-columns: repeat(2, 1fr);
   }
+}
+
+/* ==========================================================================
+   Google Calendar Sync Badges & AI Smart Itinerary Evaluator Modal
+   ========================================================================== */
+.cal-sync-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border-soft);
+}
+
+.cal-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  font-size: 11.8px;
+  font-weight: 800;
+  border: 1.5px solid transparent;
+  cursor: pointer;
+  transition: transform 0.14s, background 0.15s;
+}
+
+.cal-sync-badge:active {
+  transform: scale(0.96);
+}
+
+.cal-sync-badge.is-synced {
+  background: var(--sage-soft);
+  color: var(--sage-deep);
+  border-color: rgba(127, 166, 138, 0.45);
+}
+
+.cal-sync-badge.is-pending {
+  background: var(--amber-soft);
+  color: var(--amber-text);
+  border-color: #EBD6B2;
+}
+
+.cal-sync-badge.is-error {
+  background: var(--alert-soft);
+  color: var(--alert-deep);
+  border-color: rgba(217, 107, 107, 0.45);
+}
+
+.btn-ai-sparkle {
+  background: linear-gradient(135deg, #E8927C 0%, #D87B63 55%, #C97B84 100%);
+  color: #FFFFFF;
+  box-shadow: 0 3px 10px rgba(216, 123, 99, 0.3);
+}
+
+.btn-ai-sparkle:hover {
+  filter: brightness(0.96);
+}
+
+.ai-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+  background: var(--bg-page);
+  padding: 5px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-soft);
+}
+
+.ai-mode-btn {
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-sub);
+  transition: all 0.15s;
+}
+
+.ai-mode-btn.active {
+  background: #FFFFFF;
+  color: var(--coral-deep);
+  box-shadow: 0 2px 8px rgba(74, 63, 53, 0.08);
+}
+
+.ai-tip-banner {
+  border-radius: var(--radius-md);
+  padding: 9px 12px;
+  font-size: 12.4px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.ai-tip-banner.is-ig {
+  background: var(--amber-soft);
+  border: 1.5px solid #EBD6B2;
+  color: #7A5016;
+}
+
+.ai-tip-banner.is-yt {
+  background: var(--sage-soft);
+  border: 1.5px solid rgba(127, 166, 138, 0.45);
+  color: var(--sage-deep);
+}
+
+.ai-dropzone {
+  border: 2px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-page);
+  padding: 12px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.ai-dropzone:hover,
+.ai-dropzone.dragover {
+  border-color: var(--coral);
+  background: var(--coral-soft);
+}
+
+.ai-thumb-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ai-thumb-item {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1.5px solid var(--border-soft);
+  background: #FFFFFF;
+  flex-shrink: 0;
+}
+
+.ai-thumb-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ai-thumb-size {
+  position: absolute;
+  left: 3px;
+  bottom: 3px;
+  background: rgba(74, 63, 53, 0.78);
+  color: #FFFFFF;
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 6px;
+}
+
+.ai-thumb-remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(217, 107, 107, 0.92);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ai-status-box {
+  border-radius: var(--radius-md);
+  padding: 11px 13px;
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-status-box.is-loading {
+  background: var(--coral-soft);
+  color: var(--coral-deep);
+  border: 1px solid rgba(232, 146, 124, 0.45);
+}
+
+.ai-status-box.is-error {
+  background: var(--alert-soft);
+  color: var(--alert-deep);
+  border: 1.5px solid rgba(217, 107, 107, 0.45);
+}
+
+.ai-place-card {
+  background: #FFFFFF;
+  border: 1.5px solid var(--border-soft);
+  border-radius: 18px;
+  padding: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  box-shadow: var(--shadow-card);
+}
+
+.ai-place-card.status-ok {
+  border-color: rgba(127, 166, 138, 0.65);
+}
+
+.ai-place-card.status-warn {
+  border-color: #E5C185;
+}
+
+.ai-place-card.status-danger {
+  border-color: rgba(217, 107, 107, 0.78);
+  background: #FFF9F9;
+}
+
+.ai-light-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.ai-light-pill.status-ok {
+  background: var(--sage-soft);
+  color: var(--sage-deep);
+}
+
+.ai-light-pill.status-warn {
+  background: var(--amber-soft);
+  color: var(--amber-text);
+}
+
+.ai-light-pill.status-danger {
+  background: var(--alert);
+  color: #FFFFFF;
+}
+
+.ai-hours-grid {
+  background: var(--bg-page);
+  border-radius: 12px;
+  padding: 9px 11px;
+  font-size: 12.2px;
+  display: grid;
+  gap: 4px;
+  line-height: 1.45;
+}
+
+.ai-family-box {
+  background: var(--sage-soft);
+  border: 1px solid rgba(127, 166, 138, 0.35);
+  border-radius: 12px;
+  padding: 9px 11px;
+  font-size: 12.2px;
+  display: grid;
+  gap: 4px;
+  line-height: 1.45;
+}
+
+.secret-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.secret-input-wrap .form-control {
+  flex: 1;
+  min-width: 0;
+}
+
+.code-preview-box {
+  background: #2F2924;
+  color: #F8F3EC;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 10px;
+  border-radius: 10px;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre;
+  margin-top: 6px;
 }
