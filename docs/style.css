@@ -36,18 +36,47 @@
   --radius-sm: 10px;
   --radius-pill: 999px;
 
-  --shadow-card: 0 4px 16px rgba(74, 63, 53, 0.06), 0 1px 3px rgba(74, 63, 53, 0.04);
-  --shadow-float: 0 8px 26px rgba(74, 63, 53, 0.12);
+  --shadow-card: 0 2px 8px rgba(74, 63, 53, 0.04);
+  --shadow-float: 0 6px 20px rgba(74, 63, 53, 0.09);
 
-  --font-round: 'Zen Maru Gothic', 'M PLUS Rounded 1c', 'Hiragino Maru Gothic ProN', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+  /* Font Theme Variables (Default: 日系極簡俐落) */
+  --font-body: 'Zen Kaku Gothic New', 'DM Sans', 'Hiragino Sans', 'PingFang TC', sans-serif;
+  --font-heading: 'Zen Kaku Gothic New', 'DM Sans', 'Hiragino Sans', 'PingFang TC', sans-serif;
+  --font-round: var(--font-body);
 
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
 
-  --header-h: 64px;
-  --nav-h: 66px;
+  --header-h: 62px;
+  --nav-h: 64px;
+}
+
+/* 5 Curated Font Themes (Instant Live Switch) */
+html[data-font-theme="jp-minimal"] {
+  --font-body: 'Zen Kaku Gothic New', 'DM Sans', 'Hiragino Sans', 'PingFang TC', sans-serif;
+  --font-heading: 'Zen Kaku Gothic New', 'DM Sans', 'Hiragino Sans', 'PingFang TC', sans-serif;
+}
+
+html[data-font-theme="geo-modern"] {
+  --font-body: 'IBM Plex Sans TC', 'Plus Jakarta Sans', 'PingFang TC', sans-serif;
+  --font-heading: 'IBM Plex Sans TC', 'Plus Jakarta Sans', 'PingFang TC', sans-serif;
+}
+
+html[data-font-theme="editorial-mincho"] {
+  --font-body: 'Zen Kaku Gothic New', 'DM Sans', 'PingFang TC', sans-serif;
+  --font-heading: 'Shippori Mincho', 'Hiragino Mincho ProN', 'Songti TC', serif;
+}
+
+html[data-font-theme="literary-kai"] {
+  --font-body: 'LXGW WenKai TC', 'DM Sans', 'PingFang TC', serif;
+  --font-heading: 'LXGW WenKai TC', 'DM Sans', 'PingFang TC', serif;
+}
+
+html[data-font-theme="system"] {
+  --font-body: 'Zen Maru Gothic', 'Hiragino Maru Gothic ProN', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+  --font-heading: 'Zen Maru Gothic', 'Hiragino Maru Gothic ProN', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
 }
 
 *, *::before, *::after {
@@ -77,10 +106,17 @@ body {
   touch-action: pan-y;
   background-color: var(--bg-page);
   color: var(--text-main);
-  font-family: var(--font-round);
-  font-size: 15px;
-  line-height: 1.55;
+  font-family: var(--font-body);
+  font-size: 14.5px;
+  line-height: 1.65;
+  letter-spacing: 0.025em;
   -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4, .brand-name, .card-title, .section-heading, .itin-title, .modal-title {
+  font-family: var(--font-heading);
+  letter-spacing: 0.03em;
+  font-weight: 700;
 }
 
 button, input, select, textarea {
@@ -419,10 +455,10 @@ a {
    ========================================================================== */
 .card {
   background: var(--bg-card);
-  border-radius: var(--radius-xl);
+  border-radius: 20px;
   padding: 16px;
   box-shadow: var(--shadow-card);
-  border: 1px solid rgba(234, 224, 210, 0.75);
+  border: 1px solid var(--border-soft);
 }
 
 .card-cream {
@@ -1406,13 +1442,13 @@ a {
   gap: 10px;
 }
 
-/* Hub Sub-Tab Bar (Tab 5: 管家) */
+/* Hub Sub-Tab Bar (Tab 5: 管家 — 4 crisp tabs incl. Sakura) */
 .hub-subtabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
   background: var(--bg-cream);
-  padding: 5px;
+  padding: 4px;
   border-radius: var(--radius-lg);
   margin-bottom: 14px;
   border: 1px solid var(--border-soft);
@@ -1420,16 +1456,17 @@ a {
 
 .hub-subtab-btn {
   position: relative;
-  min-height: 40px;
-  padding: 7px 8px;
+  min-height: 38px;
+  padding: 6px 4px;
   border-radius: var(--radius-md);
-  font-size: 13px;
-  font-weight: 800;
+  font-size: 12.2px;
+  font-weight: 700;
   color: var(--text-sub);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
+  white-space: nowrap;
   transition: all 0.16s;
 }
 
@@ -2420,4 +2457,467 @@ textarea.form-control {
   overflow: auto;
   white-space: pre;
   margin-top: 6px;
+}
+
+/* ==========================================================================
+   Two-Stage Swipe-Left-to-Delete (先反灰、再確認) — iPhone PWA + Android APK
+   ========================================================================== */
+.swipe-del-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  touch-action: pan-y;
+  background: var(--alert-soft);
+  transition: max-height 0.24s ease, opacity 0.22s ease, transform 0.22s ease, margin 0.22s ease;
+}
+
+.swipe-del-wrap.swipe-del-compact {
+  border-radius: 12px;
+}
+
+.swipe-del-wrap.swipe-del-row {
+  border-radius: 12px;
+  background: var(--alert-soft);
+  border-bottom: 1px solid var(--bg-cream);
+}
+
+.swipe-del-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 152px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px;
+  background: linear-gradient(90deg, rgba(253, 239, 239, 0.7) 0%, #FDEFEF 22%);
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.swipe-del-wrap.swipe-del-compact .swipe-del-actions,
+.swipe-del-wrap.swipe-del-row .swipe-del-actions {
+  width: 138px;
+  padding: 4px 6px;
+}
+
+.swipe-del-wrap.is-dragging .swipe-del-actions,
+.swipe-del-wrap.is-pending-delete .swipe-del-actions {
+  opacity: 1;
+}
+
+.swipe-del-wrap.is-pending-delete .swipe-del-actions {
+  pointer-events: auto;
+}
+
+.swipe-del-btn-cancel,
+.swipe-del-btn-confirm {
+  height: 100%;
+  max-height: 46px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  transition: transform 0.12s, background 0.15s;
+}
+
+.swipe-del-wrap.swipe-del-compact .swipe-del-btn-cancel,
+.swipe-del-wrap.swipe-del-compact .swipe-del-btn-confirm,
+.swipe-del-wrap.swipe-del-row .swipe-del-btn-cancel,
+.swipe-del-wrap.swipe-del-row .swipe-del-btn-confirm {
+  max-height: 34px;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 9px;
+  font-size: 11.5px;
+}
+
+.swipe-del-btn-cancel {
+  background: #FFFFFF;
+  color: var(--text-main);
+  border: 1.5px solid var(--border-strong);
+}
+
+.swipe-del-btn-cancel:active {
+  transform: scale(0.95);
+  background: var(--bg-cream);
+}
+
+.swipe-del-btn-confirm {
+  background: var(--alert);
+  color: #FFFFFF;
+  box-shadow: 0 3px 10px rgba(217, 107, 107, 0.32);
+}
+
+.swipe-del-btn-confirm:active {
+  transform: scale(0.95);
+  background: var(--alert-deep);
+}
+
+.swipe-del-content {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  border-radius: inherit;
+  background: transparent;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease, opacity 0.2s ease, box-shadow 0.2s ease;
+  will-change: transform;
+}
+
+.swipe-del-wrap.swipe-del-row .swipe-del-content {
+  background: var(--bg-card);
+}
+
+.swipe-del-wrap.is-dragging .swipe-del-content {
+  transition: none;
+}
+
+.swipe-del-wrap.is-pending-delete .swipe-del-content {
+  filter: grayscale(100%);
+  opacity: 0.5;
+  box-shadow: inset 0 0 0 2px rgba(217, 107, 107, 0.65);
+}
+
+.swipe-del-wrap.is-pending-delete .swipe-del-content > * {
+  border-color: rgba(217, 107, 107, 0.55) !important;
+}
+
+.swipe-del-wrap.is-collapsing {
+  max-height: 0 !important;
+  opacity: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  border-width: 0 !important;
+  transform: scale(0.95);
+  pointer-events: none;
+}
+
+.swipe-del-hint-tag {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Minimal Compact Itinerary ("大表" / "細項") + Instant Route Switcher
+   ========================================================================== */
+.itin-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-cream);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-pill);
+  padding: 2px;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.itin-view-btn {
+  padding: 4px 11px;
+  min-height: 28px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-sub);
+  transition: all 0.15s ease;
+}
+
+.itin-view-btn.active {
+  background: var(--bg-card);
+  color: var(--text-main);
+  box-shadow: 0 1px 4px rgba(74, 63, 53, 0.08);
+}
+
+.itin-route-quick-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--bg-cream);
+}
+
+.itin-route-quick-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.itin-route-quick-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-sub);
+  white-space: nowrap;
+}
+
+.itin-plan-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  min-height: 28px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-soft);
+  background: var(--bg-page);
+  color: var(--text-sub);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.14s ease;
+}
+
+.itin-plan-chip.active {
+  color: #FFFFFF;
+  border-color: transparent;
+}
+
+.itin-compact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.itin-compact-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 13px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.itin-compact-row:active {
+  background: var(--bg-page);
+}
+
+.itin-compact-row.visited {
+  opacity: 0.62;
+  background: #FCFBF9;
+}
+
+.itin-compact-row.visited .itin-compact-title {
+  text-decoration: line-through;
+  color: var(--text-sub);
+}
+
+.itin-compact-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  background: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: transparent;
+  flex-shrink: 0;
+  transition: all 0.14s;
+}
+
+.itin-compact-check.checked {
+  background: var(--sage);
+  border-color: var(--sage);
+  color: #FFFFFF;
+}
+
+.itin-compact-time {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--coral-deep);
+  font-variant-numeric: tabular-nums;
+  width: 44px;
+  flex-shrink: 0;
+}
+
+.itin-compact-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.itin-compact-title {
+  font-size: 14.2px;
+  font-weight: 600;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.itin-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.itin-status-dot.warn {
+  background: #D4A359;
+  box-shadow: 0 0 0 2px rgba(212, 163, 89, 0.22);
+}
+
+.itin-status-dot.danger {
+  background: var(--alert);
+  box-shadow: 0 0 0 2px rgba(217, 107, 107, 0.24);
+}
+
+.itin-compact-cat {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-sub);
+  background: var(--bg-cream);
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.itin-compact-arrow {
+  font-size: 15px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+/* Detail Drawer Inside Modal */
+.detail-drawer-kv {
+  background: var(--bg-page);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.detail-drawer-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-sub);
+  letter-spacing: 0.04em;
+}
+
+/* ==========================================================================
+   Sakura Forecast Tracker ("🌸 櫻花情報")
+   ========================================================================== */
+.sakura-season-banner {
+  background: var(--bg-card);
+  border: 1px solid var(--border-soft);
+  border-left: 3px solid var(--coral);
+  border-radius: 16px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sakura-site-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+@media (min-width: 640px) {
+  .sakura-site-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.sakura-site-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 16px;
+  color: var(--text-main);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.sakura-site-card:hover {
+  border-color: var(--coral);
+  background: #FFFDFB;
+}
+
+.sakura-ai-result {
+  background: var(--bg-page);
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+
+/* ==========================================================================
+   Font Style Switcher in Settings
+   ========================================================================== */
+.font-theme-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.font-theme-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 11px 13px;
+  border-radius: 14px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-page);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.font-theme-card.active {
+  background: var(--bg-card);
+  border: 1.5px solid var(--coral);
+  box-shadow: 0 2px 8px rgba(232, 146, 124, 0.14);
+}
+
+.font-sample-jp-minimal { font-family: 'Zen Kaku Gothic New', 'DM Sans', sans-serif; }
+.font-sample-geo-modern { font-family: 'IBM Plex Sans TC', 'Plus Jakarta Sans', sans-serif; }
+.font-sample-editorial-mincho { font-family: 'Shippori Mincho', serif; }
+.font-sample-literary-kai { font-family: 'LXGW WenKai TC', 'DM Sans', serif; }
+.font-sample-system { font-family: 'Zen Maru Gothic', 'Hiragino Maru Gothic ProN', sans-serif; }
+
+/* Subtle De-AI Polish: Lighter shadows & cleaner borders while keeping Cream/White palette */
+.btn-primary, .btn-sage, .btn-alert {
+  box-shadow: 0 2px 6px rgba(74, 63, 53, 0.08);
+}
+
+.itin-card {
+  border-radius: 18px;
+  box-shadow: var(--shadow-card);
+}
+
+.card-title {
+  font-size: 15.5px;
+  font-weight: 700;
 }

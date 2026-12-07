@@ -535,16 +535,16 @@ export async function evaluateItineraryWithGemini({
 }
 
 /**
- * 將評估通過的地點轉換為 CREM Go! 正式行程或預排方案項目
+ * 將評估通過的地點轉換為 CREM Go! 正式行程或預排方案項目（保留營業警示燈號與營業細項供大表＆抽屜顯示）
  */
 export function buildItineraryPayloadFromAiPlace(place, dayNum, customTime) {
   const noteParts = [
     place.notes || '',
-    `🕒 營業：${place.businessHours}｜公休：${place.closedDays}`,
-    `⏱️ 最後入場/L.O.：${place.lastOrderOrEntry}｜預約：${place.reservationRequired}`,
-    place.stayDuration ? `⏳ 建議停留：${place.stayDuration}` : '',
-    place.familyAssessment?.strollerAndKids ? `👶 親子：${place.familyAssessment.strollerAndKids}` : '',
-    place.familyAssessment?.routeSmoothness ? `🚗 順路度：${place.familyAssessment.routeSmoothness}` : ''
+    `營業：${place.businessHours}｜公休：${place.closedDays}`,
+    `最後入場/L.O.：${place.lastOrderOrEntry}｜預約：${place.reservationRequired}`,
+    place.stayDuration ? `建議停留：${place.stayDuration}` : '',
+    place.familyAssessment?.strollerAndKids ? `親子：${place.familyAssessment.strollerAndKids}` : '',
+    place.familyAssessment?.routeSmoothness ? `順路度：${place.familyAssessment.routeSmoothness}` : ''
   ].filter(Boolean);
 
   return {
@@ -556,6 +556,12 @@ export function buildItineraryPayloadFromAiPlace(place, dayNum, customTime) {
     mapCode: place.mapCode || '',
     parking: place.familyAssessment?.parking === UNVERIFIED_LABEL ? '' : (place.familyAssessment?.parking || ''),
     notes: noteParts.join(' ｜ '),
+    aiStatus: place.status || 'ok',
+    statusReason: place.statusReason || '',
+    businessHours: place.businessHours || '',
+    closedDays: place.closedDays || '',
+    lastOrderOrEntry: place.lastOrderOrEntry || '',
+    reservationRequired: place.reservationRequired || '',
     tags: {
       nursingRoom: !!place.familyTags?.nursingRoom,
       hotWater70: !!place.familyTags?.hotWater70,
@@ -564,4 +570,83 @@ export function buildItineraryPayloadFromAiPlace(place, dayNum, customTime) {
       strollerFriendly: !!place.familyTags?.strollerFriendly
     }
   };
+}
+
+/**
+ * ✨ AI 聯網查詢河口湖／富士山最新櫻花開花與滿開預報（Gemini + google_search）
+ */
+export async function fetchSakuraForecastWithGemini({
+  apiKey,
+  preferredModel,
+  tripStartDate = '',
+  tripEndDate = '',
+  onProgress
+}) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) {
+    throw new Error('請先到右上角「設定」填入您的 Gemini API Key！');
+  }
+
+  const primaryModel = String(preferredModel || '').trim() || DEFAULT_GEMINI_MODEL;
+  const modelQueue = Array.from(new Set([primaryModel, ...FALLBACK_MODELS]));
+  const targetYear = (tripStartDate && tripStartDate.slice(0, 4)) || String(new Date().getFullYear());
+
+  const prompt = `請使用 Google 搜尋查詢「日本富士山・河口湖・新倉山淺間公園（山梨縣富士五湖）」${targetYear} 年最新的櫻花開花預測與即時花況（參考日本氣象株式會社、Weathernews、tenki.jp、Weathermap、Walkerplus 或富士河口湖觀光聯盟）。
+
+使用者預計旅遊日期：${tripStartDate || '未指定'} ～ ${tripEndDate || '未指定'}
+
+請嚴格只回傳一個 \`\`\`json ... \`\`\` 區塊（繁體中文），包含以下欄位：
+{
+  "year": "${targetYear}",
+  "bloomDate": "預測開花日（例如：4 月 5 日左右；若當年度尚未發布則寫歷史常年預測並註明）",
+  "fullBloomDate": "預測滿開期（例如：4 月 11 日 ～ 4 月 17 日）",
+  "currentStatus": "目前最新花況或預測趨勢一句話摘要",
+  "tripMatchAdvice": "對照使用者旅遊日期的賞櫻建議與親子避人潮時段",
+  "spots": [
+    { "name": "河口湖北岸（富士・河口湖櫻花祭）", "estimate": "預估見頃期間與簡短備註" },
+    { "name": "新倉山淺間公園", "estimate": "預估見頃期間與推車提醒" },
+    { "name": "忍野八海／新名庄川", "estimate": "預估見頃期間與簡短備註" }
+  ]
+}`;
+
+  let lastError = null;
+  const triedModels = [];
+
+  for (let i = 0; i < modelQueue.length; i++) {
+    const model = modelQueue[i];
+    triedModels.push(model);
+    if (onProgress) {
+      onProgress(
+        i === 0
+          ? `正在以 ${model} 聯網查詢河口湖最新櫻花開花與滿開預報...`
+          : `主模型尖峰忙碌，改用 ${model} 查詢櫻花預報中...`
+      );
+    }
+
+    try {
+      const result = await callGeminiOnce({
+        apiKey: cleanKey,
+        model,
+        parts: [{ text: prompt }]
+      });
+      const parsed = extractJsonFromAiText(result.fullText);
+      return {
+        year: String(parsed?.year || targetYear),
+        bloomDate: String(parsed?.bloomDate || '常年約 4 月上旬開花（請以日本氣象廳最新公告為準）'),
+        fullBloomDate: String(parsed?.fullBloomDate || '常年約 4 月上旬～中旬滿開'),
+        currentStatus: String(parsed?.currentStatus || '已完成最新聯網查詢'),
+        tripMatchAdvice: String(parsed?.tripMatchAdvice || ''),
+        spots: Array.isArray(parsed?.spots) ? parsed.spots.slice(0, 5) : [],
+        sources: result.sources || [],
+        modelUsed: model,
+        updatedAt: new Date().toISOString()
+      };
+    } catch (err) {
+      lastError = err;
+      if (isOverloadOrRateLimit(err) || err.httpStatus === 404) continue;
+      throw new Error(formatFriendlyGeminiError(err, triedModels));
+    }
+  }
+
+  throw new Error(formatFriendlyGeminiError(lastError, triedModels));
 }

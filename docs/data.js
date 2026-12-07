@@ -4,10 +4,128 @@
  * Supports Offline-First localStorage + Last-Write-Wins (LWW) Cloud Sync
  */
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 export const STORAGE_KEY = 'cremgo_fuji_state_v1';
 export const INTEGRATIONS_STORAGE_KEY = 'cremgo_integrations_v1';
+export const FONT_PREF_KEY = 'cremgo_font_theme_v1';
+export const ITIN_VIEW_KEY = 'cremgo_itin_view_mode_v1';
 export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
+export const FONT_THEMES = [
+  {
+    key: 'jp-minimal',
+    name: '日系極簡俐落',
+    tag: '預設推薦',
+    sample: '河口湖・富士山親子自駕 09:00',
+    desc: 'Zen Kaku Gothic New + DM Sans，清爽俐落有留白感'
+  },
+  {
+    key: 'geo-modern',
+    name: '現代幾何簡約',
+    tag: '極致易讀',
+    sample: '河口湖・富士山親子自駕 09:00',
+    desc: 'IBM Plex Sans TC + Plus Jakarta Sans，時間與數字最清晰'
+  },
+  {
+    key: 'editorial-mincho',
+    name: '雜誌微明體',
+    tag: '日雜旅誌',
+    sample: '河口湖・富士山親子自駕 09:00',
+    desc: '標題 Shippori Mincho、內文 Zen Kaku，溫雅雜誌感'
+  },
+  {
+    key: 'literary-kai',
+    name: '溫潤文青楷體',
+    tag: '手寫質感',
+    sample: '河口湖・富士山親子自駕 09:00',
+    desc: 'LXGW WenKai TC 霞鶩文楷，溫潤手帳風格'
+  },
+  {
+    key: 'system',
+    name: '系統預設',
+    tag: '原本圓體',
+    sample: '河口湖・富士山親子自駕 09:00',
+    desc: '保留原本圓體與系統預設字體'
+  }
+];
+
+export const SAKURA_SITES = [
+  {
+    id: 'sakura_nkishou',
+    name: '日本氣象株式會社（櫻花導航）',
+    url: 'https://n-kishou.com/corp/news-contents/sakura/',
+    tag: '最早發布',
+    desc: '最早發布全日本櫻花開花與滿開預測，精準度高，適合提早規劃四月賞櫻日程。'
+  },
+  {
+    id: 'sakura_weathernews',
+    name: 'Weathernews 櫻花頻道',
+    url: 'https://weathernews.jp/sakura/',
+    tag: '即時照片',
+    desc: '花況更新快，匯集各地網友即時上傳的花況照片回報。'
+  },
+  {
+    id: 'sakura_tenki',
+    name: '日本氣象協會 tenki.jp',
+    url: 'https://tenki.jp/sakura/',
+    tag: '天氣連動',
+    desc: '結合每日氣溫、降雨預報與賞櫻指數，適合出發前微調賞櫻天數。'
+  },
+  {
+    id: 'sakura_weathermap',
+    name: 'Weathermap 櫻花前線',
+    url: 'https://sakura.weathermap.jp/',
+    tag: '視覺前線圖',
+    desc: '視覺化全國開花前線圖，一眼看懂東京與河口湖的花期差距。'
+  },
+  {
+    id: 'sakura_walkerplus',
+    name: 'Walkerplus 賞櫻名所',
+    url: 'https://hanami.walkerplus.com/',
+    tag: '單點花況',
+    desc: '可精準查詢河口湖北岸、新倉山淺間公園等單一景點的即時花況與夜櫻情報。'
+  },
+  {
+    id: 'sakura_fujisan',
+    name: '富士河口湖觀光聯盟',
+    url: 'https://fujisan.ne.jp/',
+    tag: '在地公告',
+    desc: '富士山與河口湖在地櫻花祭典、交通管制、臨時停車與最新花況公告。'
+  }
+];
+
+export function createDefaultSakuraTracker(ts = nowIso()) {
+  return {
+    id: 'sakura_main',
+    updatedAt: ts,
+    customNotes: [
+      {
+        id: 'sakura_note_demo_1',
+        title: '新倉山淺間公園（忠靈塔＋富士山＋櫻花）',
+        url: 'https://hanami.walkerplus.com/',
+        note: '四月上旬～中旬最美；帶推車可走緩坡道，建議 08:30 前抵達避開停車與拍照排隊。',
+        updatedAt: ts,
+        deleted: false
+      }
+    ],
+    aiForecast: null
+  };
+}
+
+export function createDefaultPreferences(ts = nowIso()) {
+  let savedFont = 'jp-minimal';
+  try {
+    const raw = localStorage.getItem(FONT_PREF_KEY);
+    if (raw && FONT_THEMES.some((f) => f.key === raw)) savedFont = raw;
+  } catch {
+    // ignore
+  }
+  return {
+    id: 'prefs_main',
+    fontTheme: savedFont,
+    updatedAt: ts
+  };
+}
 
 export function createDefaultIntegrations(ts = '') {
   return {
@@ -1264,7 +1382,9 @@ export function createDemoState() {
 
     smartPackingDismissed: [], // 紀錄使用者點擊「忽略」的智慧推薦 ID
     routePlanner: createDemoRoutePlanner(ts),
-    integrations: loadLocalIntegrations()
+    integrations: loadLocalIntegrations(),
+    sakuraTracker: createDefaultSakuraTracker(ts),
+    preferences: createDefaultPreferences(ts)
   };
 }
 
@@ -1763,6 +1883,12 @@ export function applyRoutePlannerToItinerary(state) {
         lng: typeof it.lng === 'number' ? it.lng : undefined,
         parking: it.parking || '',
         notes: it.notes || '',
+        aiStatus: it.aiStatus || '',
+        statusReason: it.statusReason || '',
+        businessHours: it.businessHours || '',
+        closedDays: it.closedDays || '',
+        lastOrderOrEntry: it.lastOrderOrEntry || '',
+        reservationRequired: it.reservationRequired || '',
         tags: {
           nursingRoom: !!it.tags?.nursingRoom,
           hotWater70: !!it.tags?.hotWater70,
@@ -1916,7 +2042,9 @@ export function createEmptyState() {
     ],
     smartPackingDismissed: [],
     routePlanner: createEmptyRoutePlanner(ts),
-    integrations: loadLocalIntegrations()
+    integrations: loadLocalIntegrations(),
+    sakuraTracker: { id: 'sakura_main', updatedAt: ts, customNotes: [], aiForecast: null },
+    preferences: createDefaultPreferences(ts)
   };
 }
 
@@ -2026,6 +2154,29 @@ export function normalizeState(raw) {
         .filter(Boolean)
     };
   }
+  // 櫻花追蹤資料（同步至 Firestore）
+  if (!s.sakuraTracker || typeof s.sakuraTracker !== 'object') {
+    s.sakuraTracker = s.isDemo
+      ? createDefaultSakuraTracker(s.updatedAt || nowIso())
+      : { id: 'sakura_main', updatedAt: s.updatedAt || nowIso(), customNotes: [], aiForecast: null };
+  } else {
+    s.sakuraTracker = {
+      id: 'sakura_main',
+      updatedAt: s.sakuraTracker.updatedAt || s.updatedAt || nowIso(),
+      customNotes: Array.isArray(s.sakuraTracker.customNotes) ? s.sakuraTracker.customNotes : [],
+      aiForecast: s.sakuraTracker.aiForecast || null
+    };
+  }
+
+  // 外觀偏好（字體風格，同步至 Firestore）
+  const defPrefs = createDefaultPreferences(s.updatedAt || nowIso());
+  const rawFont = s.preferences?.fontTheme;
+  s.preferences = {
+    id: 'prefs_main',
+    fontTheme: FONT_THEMES.some((f) => f.key === rawFont) ? rawFont : defPrefs.fontTheme,
+    updatedAt: s.preferences?.updatedAt || defPrefs.updatedAt
+  };
+
   return s;
 }
 
@@ -2085,6 +2236,15 @@ export function mergeStatesLWW(localState, remoteState) {
 
   const mergedIntegrations = pickNewer(local.integrations, remote.integrations);
 
+  const newerSakura = pickNewer(local.sakuraTracker, remote.sakuraTracker);
+  const mergedSakuraTracker = {
+    ...newerSakura,
+    customNotes: mergeArrayLWW(local.sakuraTracker?.customNotes || [], remote.sakuraTracker?.customNotes || []),
+    aiForecast: pickNewer(local.sakuraTracker?.aiForecast, remote.sakuraTracker?.aiForecast)
+  };
+
+  const mergedPreferences = pickNewer(local.preferences, remote.preferences);
+
   return normalizeState({
     schemaVersion: SCHEMA_VERSION,
     isDemo: newerTop.isDemo,
@@ -2100,7 +2260,9 @@ export function mergeStatesLWW(localState, remoteState) {
     packingList: mergeArrayLWW(local.packingList, remote.packingList),
     smartPackingDismissed: Array.from(dismissedSet),
     routePlanner: mergedRoutePlanner,
-    integrations: mergedIntegrations
+    integrations: mergedIntegrations,
+    sakuraTracker: mergedSakuraTracker,
+    preferences: mergedPreferences
   });
 }
 

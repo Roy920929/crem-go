@@ -9,11 +9,15 @@ import {
   DRIVING_AND_FAMILY_TIPS,
   FAMILY_TAGS,
   FINGER_CARDS,
+  FONT_PREF_KEY,
+  FONT_THEMES,
   HOTEL_FACILITY_DEFS,
+  ITIN_VIEW_KEY,
   MAP_CATEGORIES,
   PACKING_CATEGORIES,
   PLAN_COLOR_PALETTE,
   RESTAURANT_TAGS,
+  SAKURA_SITES,
   applyRoutePlannerToItinerary,
   computeSmartPackingSuggestions,
   createDemoState,
@@ -52,7 +56,8 @@ import {
   compressImageFileToJpeg,
   containsInstagramUrl,
   evaluateItineraryWithGemini,
-  extractYouTubeUrls
+  extractYouTubeUrls,
+  fetchSakuraForecastWithGemini
 } from './ai-planner.js';
 
 /* ==========================================================================
@@ -61,17 +66,47 @@ import {
 let state = loadLocalState();
 
 const VALID_TABS = ['home', 'itinerary', 'planner', 'map', 'hub'];
-const HUB_SUB_TABS = ['flight-hotel', 'food-shop', 'prepare'];
+const HUB_SUB_TABS = ['flight-hotel', 'food-shop', 'prepare', 'sakura'];
+
+function loadSavedItinViewMode() {
+  try {
+    const v = localStorage.getItem(ITIN_VIEW_KEY);
+    return v === 'detail' ? 'detail' : 'compact';
+  } catch {
+    return 'compact';
+  }
+}
+
+function applyFontTheme(themeKey, { save = false } = {}) {
+  const valid = FONT_THEMES.some((f) => f.key === themeKey) ? themeKey : 'jp-minimal';
+  document.documentElement.dataset.fontTheme = valid;
+  try {
+    localStorage.setItem(FONT_PREF_KEY, valid);
+  } catch {
+    // ignore
+  }
+  if (save) {
+    state.preferences = {
+      id: 'prefs_main',
+      fontTheme: valid,
+      updatedAt: nowIso()
+    };
+    commitState(false);
+  }
+}
 
 const ui = {
   activeTab: 'home',
   activeHubSub: 'flight-hotel',
   selectedDay: 1,
+  itineraryViewMode: loadSavedItinViewMode(), // 'compact' (大表・預設) | 'detail' (細項)
   selectedWeatherSpot: 'kawaguchiko',
   weatherData: null,
   weatherLoading: false,
   weatherError: null,
   carRentalExpanded: false,
+  sakuraAiLoading: false,
+  sakuraAiStatus: '',
 
   // Map state
   mapCategory: 'all',
@@ -102,8 +137,9 @@ const syncManager = new CloudSyncManager({
   onRemoteMerged: (mergedState) => {
     state = mergedState;
     saveLocalState(state);
+    applyFontTheme(state.preferences?.fontTheme || 'jp-minimal', { save: false });
     renderAll();
-    showToast('☁️ 已自動合併另一支裝置的最新編輯');
+    showToast('已自動合併另一支裝置的最新編輯');
   },
   onStatusChange: (info) => {
     ui.syncStatus = info;
@@ -354,6 +390,367 @@ async function triggerCalendarSync({ entityType, entityId, forceDeleteAll = fals
 }
 
 /* ==========================================================================
+   Two-Stage Swipe-Left-to-Delete Engine (先反灰、再確認)
+   - Edge guard: ignore touches within 24px of left/right screen edges
+   - Gesture ratio: lock horizontal ONLY when |dx| > |dy| * 1.5
+   - Single-active pending card; tap outside / swipe right / cancel restores
+   - Supports touch (iPhone PWA + Android APK) & desktop mouse drag fallback
+   - Calls stopPropagation() on planner sub-items to prevent Plan A/B/C/D swipe conflict
+   ========================================================================== */
+let activeSwipeDelWrap = null;
+
+function getSwipeRevealWidth(wrap) {
+  return wrap.classList.contains('swipe-del-compact') || wrap.classList.contains('swipe-del-row') ? 138 : 152;
+}
+
+function closeActiveSwipeDelete(exceptWrap = null) {
+  if (!activeSwipeDelWrap || activeSwipeDelWrap === exceptWrap) return;
+  const wrap = activeSwipeDelWrap;
+  activeSwipeDelWrap = null;
+  wrap.classList.remove('is-pending-delete', 'is-dragging');
+  const content = wrap.querySelector('.swipe-del-content');
+  if (content) content.style.transform = 'translateX(0px)';
+  const actions = wrap.querySelector('.swipe-del-actions');
+  if (actions) actions.setAttribute('aria-hidden', 'true');
+}
+
+function openSwipeDeleteWrap(wrap) {
+  closeActiveSwipeDelete(wrap);
+  activeSwipeDelWrap = wrap;
+  const revealW = getSwipeRevealWidth(wrap);
+  wrap.classList.remove('is-dragging');
+  wrap.classList.add('is-pending-delete');
+  const content = wrap.querySelector('.swipe-del-content');
+  if (content) content.style.transform = `translateX(-${revealW}px)`;
+  const actions = wrap.querySelector('.swipe-del-actions');
+  if (actions) actions.setAttribute('aria-hidden', 'false');
+}
+
+function wrapSwipeDeletable({ type, id, html, compact = false, rowMode = false, stopParent = false, extraAttrs = '' }) {
+  const modeCls = rowMode ? ' swipe-del-row' : compact ? ' swipe-del-compact' : '';
+  return `
+    <div
+      class="swipe-del-wrap${modeCls}"
+      data-swipe-del-type="${esc(type)}"
+      data-swipe-del-id="${esc(id)}"
+      ${stopParent ? 'data-swipe-stop-parent="1"' : ''}
+      ${extraAttrs}
+    >
+      <div class="swipe-del-actions" aria-hidden="true">
+        <button type="button" class="swipe-del-btn-cancel" data-swipe-cancel>取消</button>
+        <button type="button" class="swipe-del-btn-confirm" data-swipe-confirm>確認刪除</button>
+      </div>
+      <div class="swipe-del-content">
+        ${html}
+      </div>
+    </div>
+  `;
+}
+
+function hasSyncedCalendarEvent(entity) {
+  if (!entity) return false;
+  if (entity.eventId) return true;
+  const map = entity.calendarEvents;
+  if (!map || typeof map !== 'object') return false;
+  return Object.values(map).some((rec) => rec && Boolean(rec.eventId));
+}
+
+function deleteHotelById(hotelId) {
+  const h = (state.accommodation || []).find((x) => x.id === hotelId);
+  if (!h) return;
+  const shouldDeleteCal = hasSyncedCalendarEvent(h) && Boolean((state.integrations?.calendarUrl || '').trim());
+  h.deleted = true;
+  h.updatedAt = nowIso();
+  commitState(true);
+  showToast(`🗑️ 已刪除住宿「${h.name}」`);
+  if (shouldDeleteCal) {
+    triggerCalendarSync({ entityType: 'hotel', entityId: h.id, forceDeleteAll: true, userTriggered: false });
+  }
+}
+
+function clearCarRentalRecord() {
+  const c = state.tripInfo?.carRental;
+  if (!c) return;
+  const shouldDeleteCal = hasSyncedCalendarEvent(c) && Boolean((state.integrations?.calendarUrl || '').trim());
+  Object.assign(c, {
+    company: '',
+    carModel: '',
+    bookingRef: '',
+    pickupBranch: '',
+    pickupTime: '',
+    returnBranch: '',
+    returnTime: '',
+    freeCancelDate: '',
+    etcNote: '',
+    childSeatConfirmed: false,
+    childSeatDetail: '',
+    emergencyPhone: '',
+    updatedAt: nowIso()
+  });
+  commitState(true);
+  showToast('🗑️ 已清除租車預約提醒資訊');
+  if (shouldDeleteCal) {
+    triggerCalendarSync({ entityType: 'carRental', entityId: 'car', forceDeleteAll: true, userTriggered: false });
+  }
+}
+
+function executeSwipeDelete(wrap) {
+  const type = wrap.dataset.swipeDelType;
+  const id = wrap.dataset.swipeDelId;
+
+  if (type === 'itinerary') {
+    const item = (state.itinerary || []).find((i) => i.id === id);
+    if (!item) return;
+    item.deleted = true;
+    item.updatedAt = nowIso();
+    commitState(true);
+    showToast(`🗑️ 已刪除行程「${item.title}」`);
+    return;
+  }
+
+  if (type === 'plan-item') {
+    const [branchId, planId, idxStr] = String(id || '').split('::');
+    const idx = Number(idxStr);
+    const br = (state.routePlanner?.branches || []).find((b) => b.id === branchId && !b.deleted);
+    const pl = br?.plans?.find((p) => p.id === planId);
+    if (!pl || !Array.isArray(pl.items) || idx < 0 || idx >= pl.items.length) return;
+    const [removed] = pl.items.splice(idx, 1);
+    const ts = nowIso();
+    pl.updatedAt = ts;
+    br.updatedAt = ts;
+    state.routePlanner.updatedAt = ts;
+    commitState(true);
+    showToast(`🗑️ 已從 ${pl.code} 移除「${removed?.title || '子行程'}」`);
+    return;
+  }
+
+  if (type === 'hotel') {
+    deleteHotelById(id);
+    return;
+  }
+
+  if (type === 'carRental') {
+    clearCarRentalRecord();
+    return;
+  }
+
+  if (type === 'packing') {
+    const p = (state.packingList || []).find((x) => x.id === id);
+    if (!p) return;
+    p.deleted = true;
+    p.updatedAt = nowIso();
+    commitState(true);
+    showToast(`已移除行李項目「${p.text}」`);
+    return;
+  }
+
+  if (type === 'sakura-note') {
+    const n = (state.sakuraTracker?.customNotes || []).find((x) => x.id === id);
+    if (!n) return;
+    n.deleted = true;
+    n.updatedAt = nowIso();
+    state.sakuraTracker.updatedAt = nowIso();
+    commitState(true);
+    showToast(`已刪除櫻花筆記「${n.title}」`);
+  }
+}
+
+function bindSwipeDeleteHandlers(root) {
+  if (!root) return;
+  root.querySelectorAll('.swipe-del-wrap').forEach((wrap) => {
+    if (wrap.dataset.swipeBound === '1') return;
+    wrap.dataset.swipeBound = '1';
+
+    const content = wrap.querySelector('.swipe-del-content');
+    const cancelBtn = wrap.querySelector('[data-swipe-cancel]');
+    const confirmBtn = wrap.querySelector('[data-swipe-confirm]');
+    const stopParent = wrap.dataset.swipeStopParent === '1';
+    if (!content) return;
+
+    const SWIPE_OPEN_THRESHOLD = 60;
+    const EDGE_GUARD_PX = 24;
+
+    let tracking = false;
+    let startX = 0;
+    let startY = 0;
+    let deltaX = 0;
+    let wasPending = false;
+    let lockedHorizontal = null;
+    let suppressNextClick = false;
+
+    const beginDrag = (clientX, clientY) => {
+      // 忽略螢幕左右 24px 邊緣起點，避免與系統側邊返回手勢衝突
+      if (clientX < EDGE_GUARD_PX || clientX > window.innerWidth - EDGE_GUARD_PX) {
+        tracking = false;
+        return false;
+      }
+      tracking = true;
+      startX = clientX;
+      startY = clientY;
+      deltaX = 0;
+      wasPending = wrap.classList.contains('is-pending-delete');
+      lockedHorizontal = null;
+      return true;
+    };
+
+    const moveDrag = (clientX, clientY, event) => {
+      if (!tracking) return;
+      const dx = clientX - startX;
+      const dy = clientY - startY;
+
+      if (lockedHorizontal === null) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        // 僅在水平位移大於垂直位移 1.5 倍時鎖定左滑，確保頁面上下捲動完全順暢
+        if (Math.abs(dx) > Math.abs(dy) * 1.5) {
+          lockedHorizontal = true;
+          closeActiveSwipeDelete(wrap);
+          wrap.classList.add('is-dragging');
+        } else {
+          lockedHorizontal = false;
+          tracking = false;
+          return;
+        }
+      }
+
+      if (!lockedHorizontal) return;
+      if (stopParent && event) event.stopPropagation();
+      if (event && event.cancelable) event.preventDefault();
+
+      deltaX = dx;
+      suppressNextClick = true;
+      const revealW = getSwipeRevealWidth(wrap);
+      const base = wasPending ? -revealW : 0;
+      let nextX = base + dx;
+      if (nextX > 0) nextX = Math.min(18, nextX * 0.2);
+      if (nextX < -(revealW + 34)) nextX = -(revealW + 34) + (nextX + revealW + 34) * 0.25;
+      content.style.transform = `translateX(${nextX}px)`;
+    };
+
+    const finishDrag = (event) => {
+      if (!tracking) return;
+      tracking = false;
+      wrap.classList.remove('is-dragging');
+
+      if (!lockedHorizontal) return;
+      if (stopParent && event) event.stopPropagation();
+
+      if (!wasPending) {
+        if (deltaX <= -SWIPE_OPEN_THRESHOLD) {
+          openSwipeDeleteWrap(wrap);
+        } else {
+          content.style.transform = 'translateX(0px)';
+        }
+      } else {
+        if (deltaX >= 32) {
+          closeActiveSwipeDelete();
+        } else {
+          openSwipeDeleteWrap(wrap);
+        }
+      }
+
+      setTimeout(() => {
+        suppressNextClick = false;
+      }, 80);
+    };
+
+    // Touch events (iPhone PWA + Android APK / Fold 8)
+    content.addEventListener(
+      'touchstart',
+      (e) => {
+        if (stopParent) e.stopPropagation();
+        if (!e.touches || e.touches.length !== 1) return;
+        beginDrag(e.touches[0].clientX, e.touches[0].clientY);
+      },
+      { passive: true }
+    );
+
+    content.addEventListener(
+      'touchmove',
+      (e) => {
+        if (stopParent) e.stopPropagation();
+        if (!e.touches || e.touches.length !== 1) return;
+        moveDrag(e.touches[0].clientX, e.touches[0].clientY, e);
+      },
+      { passive: false }
+    );
+
+    content.addEventListener(
+      'touchend',
+      (e) => {
+        if (stopParent) e.stopPropagation();
+        finishDrag(e);
+      },
+      { passive: true }
+    );
+
+    content.addEventListener(
+      'touchcancel',
+      (e) => {
+        if (stopParent) e.stopPropagation();
+        finishDrag(e);
+      },
+      { passive: true }
+    );
+
+    // Desktop mouse drag fallback
+    const onMouseMove = (e) => moveDrag(e.clientX, e.clientY, e);
+    const onMouseUp = (e) => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      finishDrag(e);
+    };
+
+    content.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest('button, a, input, select, textarea')) return;
+      if (stopParent) e.stopPropagation();
+      if (beginDrag(e.clientX, e.clientY)) {
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('mouseup', onMouseUp);
+      }
+    });
+
+    // Clicking grayed-out content restores card safely instead of firing inner buttons
+    content.addEventListener(
+      'click',
+      (e) => {
+        if (suppressNextClick) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        if (wrap.classList.contains('is-pending-delete')) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeActiveSwipeDelete();
+        }
+      },
+      true
+    );
+
+    // Cancel button -> restore card
+    cancelBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeActiveSwipeDelete();
+    });
+
+    // Confirm delete button -> smooth collapse exit animation then commit + sync
+    confirmBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (wrap.dataset.deleting === '1') return;
+      wrap.dataset.deleting = '1';
+      if (activeSwipeDelWrap === wrap) activeSwipeDelWrap = null;
+      wrap.style.maxHeight = `${wrap.offsetHeight}px`;
+      void wrap.offsetHeight;
+      wrap.classList.add('is-collapsing');
+      setTimeout(() => {
+        executeSwipeDelete(wrap);
+      }, 230);
+    });
+  });
+}
+
+/* ==========================================================================
    Modal & Big-Text Card Controllers
    ========================================================================== */
 function openModal(title, bodyHtml, onReady) {
@@ -449,6 +846,7 @@ function scheduleMapInvalidate(fitBounds = false, delayMs = 150) {
 }
 
 function switchTab(tabName, options = {}) {
+  closeActiveSwipeDelete();
   let targetTab = tabName;
   let targetHubSub = options.hubSub || null;
 
@@ -755,11 +1153,16 @@ function renderHomeTab() {
           <span style="font-size:11.5px;color:#7D3333;">一鍵顯示精確樓層與爸爸可否進入</span>
         </button>
         <button type="button" class="home-kpi-tile" id="homePlannerQuickBtn" style="background:var(--sage-soft);border-color:rgba(127,166,138,0.45);">
-          <span style="font-size:11.5px;font-weight:800;color:var(--sage-deep);">🌿 多方案行程預排</span>
-          <span style="font-size:14.5px;font-weight:900;color:var(--sage-deep);">樹枝圖切換 Plan A / B / C…</span>
-          <span style="font-size:11.5px;color:var(--sage-deep);">自由增減方案・左右手滑切換 →</span>
+          <span style="font-size:11.5px;font-weight:700;color:var(--sage-deep);">多方案預排</span>
+          <span style="font-size:14px;font-weight:700;color:var(--sage-deep);">樹枝圖切換 Plan A / B / C</span>
+          <span style="font-size:11.5px;color:var(--sage-deep);">自由增減方案・左右切換 →</span>
         </button>
       </div>
+
+      <button type="button" class="btn btn-cream btn-block" id="homeSakuraQuickBtn" style="margin-top:9px;justify-content:space-between;padding:9px 13px;border-radius:14px;">
+        <span style="font-weight:600;">🌸 四月河口湖櫻花情報（6 大預測站＋AI 查詢）</span>
+        <span style="color:var(--coral-deep);font-size:12.5px;">前往 →</span>
+      </button>
     </div>
   `;
 
@@ -853,7 +1256,7 @@ function renderHomeTab() {
     ? `<div style="margin-top:6px;"><span class="badge ${carCancelDays !== null && carCancelDays >= 0 && carCancelDays <= 7 ? 'badge-alert' : 'badge-amber'}">🚗 免費取消截止：${esc(car.freeCancelDate)}${carCancelDays !== null && carCancelDays >= 0 ? `（剩 ${carCancelDays} 天）` : ''}</span></div>`
     : '';
 
-  const carHtml = `
+  const carInnerHtml = `
     <div class="card" id="homeCarRentalCard">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <button type="button" class="collapsible-header" id="toggleCarRentalBtn">
@@ -924,8 +1327,10 @@ function renderHomeTab() {
       `
           : ''
       }
+      <div style="margin-top:8px;text-align:right;"><span class="swipe-del-hint-tag">← 左滑清除租車提醒</span></div>
     </div>
   `;
+  const carHtml = wrapSwipeDeletable({ type: 'carRental', id: 'car', html: carInnerHtml });
 
   root.innerHTML = `
     <div class="fold-grid">
@@ -974,6 +1379,7 @@ function renderHomeTab() {
   root.querySelector('#homeEditTripBtn')?.addEventListener('click', () => openTripInfoModal());
   root.querySelector('#homeSosQuickBtn')?.addEventListener('click', () => activateGlobalSos());
   root.querySelector('#homePlannerQuickBtn')?.addEventListener('click', () => switchTab('planner'));
+  root.querySelector('#homeSakuraQuickBtn')?.addEventListener('click', () => switchTab('hub', { hubSub: 'sakura' }));
 
   root.querySelectorAll('[data-jump-tab]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -1001,11 +1407,141 @@ function renderHomeTab() {
   root.querySelector('#editCarRentalBtn')?.addEventListener('click', () => openCarRentalModal());
 
   bindCommonCopyAndMapcode(root);
+  bindSwipeDeleteHandlers(root);
 }
 
 /* ==========================================================================
-   TAB 2: 正式行程頁（極簡清爽：頂部只留天數選擇列＋路線標籤，下方直接進入時間軸）
+   TAB 2: 正式行程頁（預設「極簡大表」／「細項」切換＋即時路線方案切換＋點擊看細項抽屜）
    ========================================================================== */
+function getShortCategoryLabel(cat) {
+  const map = {
+    親子景點: '景點',
+    親子美食: '美食',
+    母嬰採買: '採買',
+    逛街採買: '逛街',
+    自駕交通: '交通',
+    休息補給: '補給',
+    住宿休息: '住宿'
+  };
+  return map[cat] || (cat ? String(cat).slice(0, 4) : '行程');
+}
+
+function getItemBusinessAlertLevel(item) {
+  if (item.aiStatus === 'danger') return 'danger';
+  if (item.aiStatus === 'warn') return 'warn';
+  const text = `${item.statusReason || ''} ${item.closedDays || ''} ${item.notes || ''}`;
+  if (/公休|休館|休業|當日公休/.test(text) && !/無休|年中無休|營業正常/.test(text)) {
+    return item.aiStatus === 'ok' ? '' : 'warn';
+  }
+  return '';
+}
+
+function openItineraryDetailDrawer(item) {
+  if (!item) return;
+  const activeTags = FAMILY_TAGS.filter((t) => item.tags?.[t.key]);
+  const alertLvl = getItemBusinessAlertLevel(item);
+  const hasHoursInfo = Boolean(item.businessHours || item.closedDays || item.lastOrderOrEntry || item.reservationRequired || item.statusReason);
+
+  openModal(
+    `${item.time || '--:--'}  ${item.title}`,
+    `
+    <div style="display:flex;flex-direction:column;gap:11px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span class="badge badge-coral">Day ${item.day}・${esc(formatDayDate(item.day) || '')}</span>
+          <span class="badge badge-cream">${esc(item.category || '行程')}</span>
+          ${item.visited ? `<span class="badge badge-sage">已造訪</span>` : ''}
+        </div>
+        <button type="button" class="btn btn-xs ${item.visited ? 'btn-sage' : 'btn-outline'}" id="drawerToggleVisitedBtn">
+          ${item.visited ? '✓ 已造訪' : '標記已造訪'}
+        </button>
+      </div>
+
+      ${
+        hasHoursInfo
+          ? `
+        <div class="detail-drawer-kv" style="${alertLvl === 'danger' ? 'background:var(--alert-soft);border-color:rgba(217,107,107,0.45);' : alertLvl === 'warn' ? 'background:var(--amber-soft);border-color:#EBD6B2;' : ''}">
+          <div class="detail-drawer-label">營業時間與公休提醒</div>
+          ${item.statusReason ? `<div style="font-weight:700;color:${alertLvl === 'danger' ? 'var(--alert-deep)' : alertLvl === 'warn' ? 'var(--amber-text)' : 'var(--sage-deep)'};">${esc(item.statusReason)}</div>` : ''}
+          ${item.businessHours ? `<div>營業：${esc(item.businessHours)}</div>` : ''}
+          ${item.closedDays ? `<div>公休：${esc(item.closedDays)}</div>` : ''}
+          ${item.lastOrderOrEntry ? `<div>最後入場 / L.O.：${esc(item.lastOrderOrEntry)}</div>` : ''}
+          ${item.reservationRequired ? `<div>預約需求：${esc(item.reservationRequired)}</div>` : ''}
+        </div>
+      `
+          : ''
+      }
+
+      <div class="detail-drawer-kv">
+        <div class="detail-drawer-label">地址與導航</div>
+        <div>${esc(item.address || '尚未填寫地址')}</div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px;">
+          <div class="mapcode-box" style="padding:4px 9px;">
+            <span class="mapcode-label">MapCode</span>
+            <span class="mapcode-val" style="font-size:15px;">${esc(item.mapCode || '未設定')}</span>
+            ${item.mapCode ? `<button type="button" class="btn btn-xs btn-primary" id="drawerCopyMcBtn">複製</button>` : ''}
+          </div>
+          <a class="btn btn-xs btn-sage" href="${esc(getGoogleMapsUrl(item))}" target="_blank" rel="noopener">Google Maps 導航</a>
+        </div>
+      </div>
+
+      ${
+        item.parking || activeTags.length > 0
+          ? `
+        <div class="detail-drawer-kv">
+          <div class="detail-drawer-label">停車與親子設施</div>
+          ${item.parking ? `<div>停車：${esc(item.parking)}</div>` : ''}
+          ${
+            activeTags.length > 0
+              ? `<div class="pill-row" style="margin-top:4px;">${activeTags.map((t) => `<span class="badge badge-sage">${t.icon} ${t.label}</span>`).join('')}</div>`
+              : ''
+          }
+        </div>
+      `
+          : ''
+      }
+
+      ${
+        item.notes
+          ? `
+        <div class="detail-drawer-kv">
+          <div class="detail-drawer-label">備註筆記</div>
+          <div style="white-space:pre-wrap;color:var(--text-main);">${esc(item.notes)}</div>
+        </div>
+      `
+          : ''
+      }
+
+      <div class="form-row-2" style="margin-top:4px;">
+        <button type="button" class="btn btn-cream" id="drawerEditItinBtn">編輯此行程</button>
+        <button type="button" class="btn btn-outline" id="drawerDelItinBtn" style="color:var(--alert-deep);border-color:rgba(217,107,107,0.45);">刪除此行程</button>
+      </div>
+    </div>
+  `,
+    (body) => {
+      body.querySelector('#drawerCopyMcBtn')?.addEventListener('click', () => copyText(item.mapCode, 'MapCode'));
+      body.querySelector('#drawerToggleVisitedBtn')?.addEventListener('click', () => {
+        item.visited = !item.visited;
+        item.updatedAt = nowIso();
+        commitState(true);
+        openItineraryDetailDrawer(item);
+      });
+      body.querySelector('#drawerEditItinBtn')?.addEventListener('click', () => {
+        openItineraryModal(item);
+      });
+      body.querySelector('#drawerDelItinBtn')?.addEventListener('click', () => {
+        if (confirm(`確定要刪除行程「${item.title}」嗎？`)) {
+          item.deleted = true;
+          item.updatedAt = nowIso();
+          commitState(true);
+          closeModal();
+          showToast(`已刪除行程「${item.title}」`);
+        }
+      });
+    }
+  );
+}
+
 function renderItineraryTab() {
   const root = document.getElementById('itineraryRoot');
   if (!root) return;
@@ -1018,7 +1554,57 @@ function renderItineraryTab() {
     .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
 
   const visitedCount = dayItems.filter((i) => i.visited).length;
-  const appliedLabel = state.routePlanner?.appliedLabel || '標準路線';
+  const isCompact = ui.itineraryViewMode !== 'detail';
+
+  // Active branches for instant route switching directly on Itinerary page
+  const activeBranches = (state.routePlanner?.branches || [])
+    .filter((b) => !b.deleted && Array.isArray(b.plans) && b.plans.length > 0)
+    .sort((a, b) => (Number(a.afterDay) || 0) - (Number(b.afterDay) || 0));
+
+  const matchingBranch = activeBranches.find(
+    (b) => Array.isArray(b.targetDays) && b.targetDays.map(Number).includes(ui.selectedDay)
+  );
+  const branchesToShow = matchingBranch ? [matchingBranch] : activeBranches;
+
+  const quickRouteBarHtml =
+    branchesToShow.length > 0
+      ? `
+      <div class="itin-route-quick-bar">
+        ${branchesToShow
+          .map((br) => {
+            const daysText = (br.targetDays || []).map((d) => `D${d}`).join('・');
+            return `
+              <div class="itin-route-quick-row">
+                <span class="itin-route-quick-label">${esc(daysText)} 方案</span>
+                <div class="scroll-pills" style="flex:1;min-width:0;padding-bottom:0;">
+                  ${br.plans
+                    .map((p) => {
+                      const isSel = p.id === br.selectedPlanId;
+                      const col = p.colorTag || '#E8927C';
+                      const shortName = (p.title || '').replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, '').slice(0, 6);
+                      return `
+                        <button
+                          type="button"
+                          class="itin-plan-chip ${isSel ? 'active' : ''}"
+                          style="${isSel ? `background:${col};` : ''}"
+                          data-quick-switch-branch="${esc(br.id)}"
+                          data-quick-switch-plan="${esc(p.id)}"
+                          title="${esc(p.title)}"
+                        >
+                          <span>${esc(p.code)}</span>
+                          <span style="opacity:${isSel ? '0.92' : '0.72'};font-size:11px;">${esc(shortName)}</span>
+                        </button>
+                      `;
+                    })
+                    .join('')}
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `
+      : '';
 
   // Day Selector Pills
   const dayTabsHtml = Array.from({ length: totalDays }, (_, i) => i + 1)
@@ -1032,41 +1618,71 @@ function renderItineraryTab() {
     )
     .join('');
 
-  // Itinerary Timeline HTML
-  const itinCardsHtml =
-    dayItems.length === 0
-      ? `
+  // Empty state or Compact / Detail list
+  let itinBodyHtml = '';
+  if (dayItems.length === 0) {
+    itinBodyHtml = `
       <div class="card card-cream" style="text-align:center;padding:28px 16px;">
-        <div style="font-size:34px;margin-bottom:6px;">🗺️</div>
-        <div style="font-weight:800;margin-bottom:4px;">Day ${ui.selectedDay} 還沒有安排行程</div>
-        <p class="card-subtitle" style="margin-bottom:14px;">點擊下方按鈕新增景點，或前往「預排」分頁一鍵套用晴天／雨天路線！</p>
+        <div style="font-weight:700;margin-bottom:4px;">Day ${ui.selectedDay} 尚未安排行程</div>
+        <p class="card-subtitle" style="margin-bottom:14px;">可新增單筆行程、使用 AI 評估加入，或從上方快速套用路線方案。</p>
         <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
           <button type="button" class="btn btn-ai-sparkle" data-ai-eval-itin="${ui.selectedDay}">✨ AI 評估加入</button>
-          <button type="button" class="btn btn-primary" data-add-itin-day="${ui.selectedDay}">＋ 新增 Day ${ui.selectedDay} 行程</button>
-          <button type="button" class="btn btn-sage" id="emptyGoPlannerBtn">🌿 前往行程預排</button>
+          <button type="button" class="btn btn-primary" data-add-itin-day="${ui.selectedDay}">＋ 新增行程</button>
+          <button type="button" class="btn btn-sage" id="emptyGoPlannerBtn">前往預排</button>
         </div>
       </div>
-    `
-      : `
+    `;
+  } else if (isCompact) {
+    // 極簡大表模式（預設）：單行緊湊列表＋點擊展開細項抽屜＋保留兩段式左滑刪除
+    itinBodyHtml = `
+      <div class="itin-compact-list">
+        ${dayItems
+          .map((item) => {
+            const alertLvl = getItemBusinessAlertLevel(item);
+            const rowHtml = `
+              <div class="itin-compact-row ${item.visited ? 'visited' : ''}" data-open-itin-detail="${esc(item.id)}">
+                <button type="button" class="itin-compact-check ${item.visited ? 'checked' : ''}" data-toggle-visited="${esc(item.id)}" title="標記已造訪">✓</button>
+                <span class="itin-compact-time">${esc(item.time || '--:--')}</span>
+                <div class="itin-compact-title-wrap">
+                  ${alertLvl ? `<span class="itin-status-dot ${alertLvl}" title="${alertLvl === 'danger' ? '營業警示（可能公休）' : '營業提醒（請留意時間）'}"></span>` : ''}
+                  <span class="itin-compact-title">${esc(item.title)}</span>
+                </div>
+                <span class="itin-compact-cat">${esc(getShortCategoryLabel(item.category))}</span>
+                <span class="itin-compact-arrow" aria-hidden="true">›</span>
+              </div>
+            `;
+            return wrapSwipeDeletable({ type: 'itinerary', id: item.id, rowMode: true, html: rowHtml });
+          })
+          .join('')}
+      </div>
+      <div style="text-align:right;font-size:11.5px;color:var(--text-muted);padding:2px 4px;">
+        點擊任一列看細項與導航・左滑兩段式刪除
+      </div>
+    `;
+  } else {
+    // 細項模式：完整展開卡片內容（保留兩段式左滑刪除）
+    itinBodyHtml = `
       <div class="itin-timeline-list">
         ${dayItems
           .map((item) => {
             const activeTags = FAMILY_TAGS.filter((t) => item.tags?.[t.key]);
-            return `
-          <div class="itin-timeline-item ${item.visited ? 'is-visited' : ''}">
+            const alertLvl = getItemBusinessAlertLevel(item);
+            const cardHtml = `
             <article class="itin-card ${item.visited ? 'visited' : ''}">
               <div class="itin-top">
                 <div class="itin-time-col">
                   <span class="itin-time-pill">${esc(item.time || '--:--')}</span>
                   <span class="badge badge-cream">${esc(item.category || '行程')}</span>
+                  ${alertLvl ? `<span class="itin-status-dot ${alertLvl}"></span>` : ''}
                 </div>
                 <button type="button" class="check-circle ${item.visited ? 'checked' : ''}" data-toggle-visited="${esc(item.id)}" title="標記已造訪">✓</button>
               </div>
 
               <h4 class="itin-title">${esc(item.title)}</h4>
-              ${item.address ? `<div style="font-size:12.5px;color:var(--text-sub);margin-bottom:6px;">📍 ${esc(item.address)}</div>` : ''}
-              ${item.parking ? `<div style="font-size:12.8px;color:var(--text-main);margin-bottom:6px;">🅿️ <strong>停車：</strong>${esc(item.parking)}</div>` : ''}
-              ${item.notes ? `<p style="margin:0 0 8px;font-size:13px;color:var(--text-sub);">${esc(item.notes)}</p>` : ''}
+              ${item.businessHours || item.closedDays ? `<div style="font-size:12.2px;color:var(--amber-text);margin-bottom:5px;">營業：${esc(item.businessHours || '—')}｜公休：${esc(item.closedDays || '—')}</div>` : ''}
+              ${item.address ? `<div style="font-size:12.5px;color:var(--text-sub);margin-bottom:5px;">${esc(item.address)}</div>` : ''}
+              ${item.parking ? `<div style="font-size:12.5px;color:var(--text-main);margin-bottom:5px;">停車：${esc(item.parking)}</div>` : ''}
+              ${item.notes ? `<p style="margin:0 0 8px;font-size:12.8px;color:var(--text-sub);">${esc(item.notes)}</p>` : ''}
 
               ${
                 activeTags.length > 0
@@ -1085,29 +1701,36 @@ function renderItineraryTab() {
                       ? `<button type="button" class="btn btn-xs btn-primary" data-copy="${esc(item.mapCode)}" data-copy-label="MapCode">複製</button>`
                       : ''
                   }
-                  <button type="button" class="btn btn-xs btn-ghost" data-quick-mapcode="itinerary" data-item-id="${esc(item.id)}" title="校正編輯 MapCode">✏️</button>
+                  <button type="button" class="btn btn-xs btn-ghost" data-quick-mapcode="itinerary" data-item-id="${esc(item.id)}" title="校正編輯 MapCode">編輯</button>
                 </div>
 
-                <a class="btn btn-xs btn-sage" href="${esc(getGoogleMapsUrl(item))}" target="_blank" rel="noopener">🧭 Google 導航</a>
+                <a class="btn btn-xs btn-sage" href="${esc(getGoogleMapsUrl(item))}" target="_blank" rel="noopener">Google 導航</a>
                 <button type="button" class="btn btn-xs btn-cream" data-edit-itin="${esc(item.id)}">編輯</button>
-                <button type="button" class="btn btn-xs btn-ghost" data-del-itin="${esc(item.id)}">刪除</button>
+                <span class="swipe-del-hint-tag" style="margin-left:auto;">← 左滑刪除</span>
               </div>
             </article>
+            `;
+            return `
+          <div class="itin-timeline-item ${item.visited ? 'is-visited' : ''}">
+            ${wrapSwipeDeletable({ type: 'itinerary', id: item.id, html: cardHtml })}
           </div>
         `;
           })
           .join('')}
       </div>
     `;
+  }
 
   root.innerHTML = `
     <div class="fold-grid fold-grid-itin">
       <div class="itin-slim-bar">
         <div class="itin-route-strip">
-          <span class="badge badge-sage" style="max-width:100%;white-space:normal;line-height:1.35;">🌿 路線：${esc(appliedLabel)}</span>
+          <div class="itin-view-toggle" role="group" aria-label="行程檢視模式">
+            <button type="button" class="itin-view-btn ${isCompact ? 'active' : ''}" data-itin-view="compact">大表</button>
+            <button type="button" class="itin-view-btn ${!isCompact ? 'active' : ''}" data-itin-view="detail">細項</button>
+          </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-            <button type="button" class="btn btn-xs btn-ai-sparkle" data-ai-eval-itin="${ui.selectedDay}">✨ AI 評估加入</button>
-            <button type="button" class="btn btn-xs btn-outline" id="itinToPlannerBtn">切換預排</button>
+            <button type="button" class="btn btn-xs btn-ai-sparkle" data-ai-eval-itin="${ui.selectedDay}">✨ AI 加入</button>
             <button type="button" class="btn btn-xs btn-primary" data-add-itin-day="${ui.selectedDay}">＋ 新增</button>
           </div>
         </div>
@@ -1120,6 +1743,8 @@ function renderItineraryTab() {
           </button>
         </div>
 
+        ${quickRouteBarHtml}
+
         <div style="font-size:12px;color:var(--text-sub);display:flex;justify-content:space-between;align-items:center;">
           <span>Day ${ui.selectedDay}・${esc(formatDayDate(ui.selectedDay) || '')}</span>
           <span>已造訪 <strong>${visitedCount} / ${dayItems.length}</strong> 站</span>
@@ -1127,12 +1752,49 @@ function renderItineraryTab() {
       </div>
 
       <div class="fold-col">
-        ${itinCardsHtml}
+        ${itinBodyHtml}
       </div>
     </div>
   `;
 
-  root.querySelector('#itinToPlannerBtn')?.addEventListener('click', () => switchTab('planner'));
+  // View Mode Switch (大表 / 細項)
+  root.querySelectorAll('[data-itin-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.itineraryViewMode = btn.dataset.itinView === 'detail' ? 'detail' : 'compact';
+      try {
+        localStorage.setItem(ITIN_VIEW_KEY, ui.itineraryViewMode);
+      } catch {
+        // ignore
+      }
+      renderItineraryTab();
+    });
+  });
+
+  // Instant Route Switcher directly on Itinerary Page (syncs to Firebase Firestore!)
+  root.querySelectorAll('[data-quick-switch-branch]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const brId = btn.dataset.quickSwitchBranch;
+      const planId = btn.dataset.quickSwitchPlan;
+      const br = (state.routePlanner?.branches || []).find((b) => b.id === brId && !b.deleted);
+      const pl = br?.plans?.find((p) => p.id === planId);
+      if (!br || !pl) return;
+      if (br.selectedPlanId === pl.id) {
+        showToast(`目前已套用 ${pl.code}：${pl.title}`);
+        return;
+      }
+      br.selectedPlanId = pl.id;
+      br.updatedAt = nowIso();
+      state.routePlanner.updatedAt = nowIso();
+      applyRoutePlannerToItinerary(state);
+      // 若切換的分支涵蓋其他天，讓使用者留在對應天數方便立刻看到變化
+      if (Array.isArray(br.targetDays) && br.targetDays.length > 0 && !br.targetDays.map(Number).includes(ui.selectedDay)) {
+        ui.selectedDay = Number(br.targetDays[0]);
+      }
+      commitState(true);
+      showToast(`已切換為 ${pl.code}（${pl.title}）並同步至行程表`);
+    });
+  });
+
   root.querySelector('#emptyGoPlannerBtn')?.addEventListener('click', () => switchTab('planner'));
 
   root.querySelectorAll('[data-select-day]').forEach((btn) => {
@@ -1169,14 +1831,23 @@ function renderItineraryTab() {
   });
 
   root.querySelectorAll('[data-toggle-visited]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
       const item = state.itinerary.find((i) => i.id === btn.dataset.toggleVisited);
       if (item) {
         item.visited = !item.visited;
         item.updatedAt = nowIso();
         commitState(true);
-        showToast(item.visited ? `✅ 已造訪「${item.title}」` : `已取消造訪標記`);
+        showToast(item.visited ? `已造訪「${item.title}」` : `已取消造訪標記`);
       }
+    });
+  });
+
+  // Compact row click -> open Detail Drawer
+  root.querySelectorAll('[data-open-itin-detail]').forEach((row) => {
+    row.addEventListener('click', () => {
+      const item = state.itinerary.find((i) => i.id === row.dataset.openItinDetail);
+      if (item) openItineraryDetailDrawer(item);
     });
   });
 
@@ -1187,19 +1858,8 @@ function renderItineraryTab() {
     });
   });
 
-  root.querySelectorAll('[data-del-itin]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const item = state.itinerary.find((i) => i.id === btn.dataset.delItin);
-      if (item && confirm(`確定要刪除行程「${item.title}」嗎？`)) {
-        item.deleted = true;
-        item.updatedAt = nowIso();
-        commitState(true);
-        showToast('已刪除行程');
-      }
-    });
-  });
-
   bindCommonCopyAndMapcode(root);
+  bindSwipeDeleteHandlers(root);
 }
 
 /* ==========================================================================
@@ -1368,13 +2028,20 @@ function renderPlannerTab() {
                           items.length === 0
                             ? `<div style="font-size:12.5px;color:var(--text-muted);padding:6px 0;">此方案尚未填入行程站點，點擊右上「✏️ 編輯」即可新增。</div>`
                             : items
-                                .map(
-                                  (it) => `
-                              <div style="display:flex;align-items:center;gap:7px;font-size:12.6px;background:var(--bg-page);padding:7px 9px;border-radius:10px;">
+                                .map((it, itemIdx) =>
+                                  wrapSwipeDeletable({
+                                    type: 'plan-item',
+                                    id: `${br.id}::${planObj.id}::${itemIdx}`,
+                                    compact: true,
+                                    stopParent: true,
+                                    html: `
+                              <div style="display:flex;align-items:center;gap:7px;font-size:12.6px;background:var(--bg-page);padding:8px 10px;border-radius:10px;">
                                 <span class="badge" style="background:${pColor}22;color:var(--text-main);border:1px solid ${pColor}66;font-size:10.5px;">D${it.day} ${esc(it.time || '')}</span>
                                 <span style="font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(it.title)}</span>
+                                <span class="swipe-del-hint-tag">←</span>
                               </div>
                             `
+                                  })
                                 )
                                 .join('')
                         }
@@ -1568,8 +2235,11 @@ function renderPlannerTab() {
     stage.addEventListener(
       'touchstart',
       (e) => {
+        if (e.target.closest('[data-swipe-stop-parent="1"]')) return;
         if (!e.touches || e.touches.length !== 1) return;
-        startX = e.touches[0].clientX;
+        const tx = e.touches[0].clientX;
+        if (tx < 24 || tx > window.innerWidth - 24) return;
+        startX = tx;
         startY = e.touches[0].clientY;
         startTime = Date.now();
         deltaX = 0;
@@ -1771,6 +2441,8 @@ function renderPlannerTab() {
       }
     );
   });
+
+  bindSwipeDeleteHandlers(root);
 }
 
 function itemsToPlannerText(items = [], fallbackDay = 2) {
@@ -2691,7 +3363,7 @@ function renderFlightHotelTab() {
                     slots: buildHotelCalendarSlots(h)
                   });
 
-                  return `
+                  const hotelInnerHtml = `
               <article class="card" id="hotelCard_${esc(h.id)}">
                 <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
                   <div>
@@ -2699,9 +3371,9 @@ function renderFlightHotelTab() {
                     <h4 style="margin:6px 0 2px;font-size:17px;font-weight:900;">${esc(h.name)}</h4>
                     ${h.jpName ? `<div style="font-size:12.5px;color:var(--text-sub);">${esc(h.jpName)}</div>` : ''}
                   </div>
-                  <div style="display:flex;gap:5px;">
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <span class="swipe-del-hint-tag">← 左滑刪除</span>
                     <button type="button" class="btn btn-xs btn-cream" data-edit-hotel="${esc(h.id)}">編輯</button>
-                    <button type="button" class="btn btn-xs btn-ghost" data-del-hotel="${esc(h.id)}">刪除</button>
                   </div>
                 </div>
 
@@ -2779,6 +3451,7 @@ function renderFlightHotelTab() {
                 </div>
               </article>
             `;
+                  return wrapSwipeDeletable({ type: 'hotel', id: h.id, html: hotelInnerHtml });
                 })
                 .join('')
         }
@@ -2857,21 +3530,6 @@ function renderFlightHotelTab() {
     });
   });
 
-  root.querySelectorAll('[data-del-hotel]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const h = state.accommodation.find((x) => x.id === btn.dataset.delHotel);
-      if (h && confirm(`確定要刪除住宿「${h.name}」嗎？`)) {
-        h.deleted = true;
-        h.updatedAt = nowIso();
-        commitState(true);
-        showToast('已刪除住宿');
-        if (state.integrations?.calendarUrl) {
-          triggerCalendarSync({ entityType: 'hotel', entityId: h.id, forceDeleteAll: true, userTriggered: false });
-        }
-      }
-    });
-  });
-
   root.querySelectorAll('[data-driver-card]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const h = state.accommodation.find((x) => x.id === btn.dataset.driverCard);
@@ -2914,6 +3572,7 @@ function renderFlightHotelTab() {
   });
 
   bindCommonCopyAndMapcode(root);
+  bindSwipeDeleteHandlers(root);
 }
 
 /* ==========================================================================
@@ -3304,22 +3963,27 @@ function renderPrepareTab() {
             ).join('')}
           </div>
 
-          <div>
+          <div style="display:flex;flex-direction:column;gap:4px;">
             ${
               filteredPacking.length === 0
                 ? `<div style="text-align:center;padding:18px;color:var(--text-sub);font-size:13px;">此分類目前沒有行李項目。</div>`
                 : filteredPacking
-                    .map(
-                      (p) => `
-                  <div class="packing-row ${p.checked ? 'checked' : ''}">
+                    .map((p) =>
+                      wrapSwipeDeletable({
+                        type: 'packing',
+                        id: p.id,
+                        rowMode: true,
+                        html: `
+                  <div class="packing-row ${p.checked ? 'checked' : ''}" style="border-bottom:none;padding:10px 8px;">
                     <label class="packing-label">
                       <input type="checkbox" data-toggle-pack="${esc(p.id)}" ${p.checked ? 'checked' : ''} />
                       <span class="packing-text">${esc(p.text)}</span>
                       <span class="badge badge-cream" style="margin-left:auto;font-size:10.5px;">${catLabelMap[p.category] || '共同'}</span>
                     </label>
-                    <button type="button" class="btn btn-xs btn-ghost" data-del-pack="${esc(p.id)}" title="刪除">✕</button>
+                    <span class="swipe-del-hint-tag">←</span>
                   </div>
                 `
+                      })
                     )
                     .join('')
             }
@@ -3469,16 +4133,7 @@ function renderPrepareTab() {
     });
   });
 
-  root.querySelectorAll('[data-del-pack]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const p = state.packingList.find((x) => x.id === btn.dataset.delPack);
-      if (p) {
-        p.deleted = true;
-        p.updatedAt = nowIso();
-        commitState(true);
-      }
-    });
-  });
+  bindSwipeDeleteHandlers(root);
 
   root.querySelectorAll('[data-open-finger]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -3525,6 +4180,277 @@ function renderPrepareTab() {
       document.getElementById('copyJpBtn')?.addEventListener('click', () => copyText(fc.jp, '日文句子'));
     });
   });
+}
+
+/* ==========================================================================
+   TAB 5D (Hub Sub-Tab 4): 🌸 櫻花情報（四月櫻花開花預測追蹤專區）
+   ========================================================================== */
+function renderSakuraTab() {
+  const root = document.getElementById('sakuraRoot');
+  if (!root) return;
+
+  if (!state.sakuraTracker) {
+    state.sakuraTracker = { id: 'sakura_main', updatedAt: nowIso(), customNotes: [], aiForecast: null };
+  }
+  const tracker = state.sakuraTracker;
+  const customNotes = (tracker.customNotes || [])
+    .filter((n) => n && !n.deleted)
+    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  const aiRes = tracker.aiForecast;
+  const hasGeminiKey = Boolean(String(state.integrations?.geminiApiKey || '').trim());
+
+  const formatShortTime = (iso) => {
+    if (!iso) return '';
+    try {
+      return new Date(iso).toLocaleString('zh-TW', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      });
+    } catch {
+      return '';
+    }
+  };
+
+  root.innerHTML = `
+    <!-- 四月河口湖花期重點提示 & AI 即時預報 -->
+    <div class="sakura-season-banner">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:15.5px;font-weight:700;color:var(--text-main);">🌸 四月富士山・河口湖櫻花情報</div>
+          <div style="font-size:12.8px;color:var(--text-sub);margin-top:3px;line-height:1.6;">
+            河口湖海拔約 830m，常見開花期為 <strong style="color:var(--coral-deep);">4 月上旬 ～ 4 月中旬</strong>（較東京市區晚約 10–14 天）。建議出發前 2 週起交叉比對氣象預測與網友即時照片。
+          </div>
+        </div>
+        <span class="badge badge-coral">河口湖 4 月花期</span>
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px;">
+        <button type="button" class="btn btn-ai-sparkle btn-sm" id="sakuraAiFetchBtn" ${ui.sakuraAiLoading ? 'disabled' : ''}>
+          ${ui.sakuraAiLoading ? '⏳ 聯網查詢中...' : '✨ AI 聯網查河口湖最新櫻花預報'}
+        </button>
+        ${
+          !hasGeminiKey
+            ? `<button type="button" class="btn btn-cream btn-xs" id="sakuraOpenAiSettingsBtn">⚙️ 設定 Gemini API Key</button>`
+            : `<span style="font-size:11.5px;color:var(--text-sub);">透過 Google 搜尋即時彙整開花日與滿開期</span>`
+        }
+      </div>
+
+      ${
+        ui.sakuraAiStatus
+          ? `<div class="ai-status-box ${ui.sakuraAiLoading ? 'is-loading' : 'is-error'}" style="margin-top:2px;">${esc(ui.sakuraAiStatus)}</div>`
+          : ''
+      }
+
+      ${
+        aiRes
+          ? `
+          <div class="sakura-ai-result">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <strong style="color:var(--coral-deep);font-size:13.5px;">✨ AI 聯網預報摘要（${esc(aiRes.year || '')}）</strong>
+              <span style="font-size:11px;color:var(--text-muted);">更新：${esc(formatShortTime(aiRes.updatedAt))}${aiRes.modelUsed ? ` ・ ${esc(aiRes.modelUsed)}` : ''}</span>
+            </div>
+            <div class="form-row-2" style="gap:8px;">
+              <div class="detail-drawer-kv" style="background:var(--bg-card);">
+                <span class="detail-drawer-label">預測開花日</span>
+                <strong style="color:var(--text-main);">${esc(aiRes.bloomDate || '—')}</strong>
+              </div>
+              <div class="detail-drawer-kv" style="background:var(--bg-card);">
+                <span class="detail-drawer-label">預測滿開期</span>
+                <strong style="color:var(--coral-deep);">${esc(aiRes.fullBloomDate || '—')}</strong>
+              </div>
+            </div>
+            ${aiRes.currentStatus ? `<div style="color:var(--text-main);line-height:1.6;"><strong>最新趨勢：</strong>${esc(aiRes.currentStatus)}</div>` : ''}
+            ${aiRes.tripMatchAdvice ? `<div style="color:var(--text-sub);line-height:1.6;"><strong>行程對照建議：</strong>${esc(aiRes.tripMatchAdvice)}</div>` : ''}
+            ${
+              Array.isArray(aiRes.spots) && aiRes.spots.length
+                ? `
+                <div style="display:flex;flex-direction:column;gap:4px;padding-top:4px;border-top:1px dashed var(--border-soft);">
+                  ${aiRes.spots
+                    .map(
+                      (sp) => `
+                    <div style="font-size:12.4px;color:var(--text-main);">
+                      <strong>${esc(sp.name || '')}</strong>：<span style="color:var(--text-sub);">${esc(sp.estimate || '')}</span>
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>
+              `
+                : ''
+            }
+            ${
+              Array.isArray(aiRes.sources) && aiRes.sources.length
+                ? `
+                <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:4px;">
+                  ${aiRes.sources
+                    .map(
+                      (src) => `
+                    <a class="badge badge-cream" href="${esc(src.uri)}" target="_blank" rel="noopener" style="text-decoration:none;">
+                      ↗ ${esc((src.title || src.uri).slice(0, 26))}
+                    </a>
+                  `
+                    )
+                    .join('')}
+                </div>
+              `
+                : ''
+            }
+          </div>
+        `
+          : ''
+      }
+    </div>
+
+    <!-- 6 大日本權威櫻花開花預測與即時花況網站 -->
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">日本權威櫻花預測與即時花況網站</div>
+          <div class="card-subtitle">精選 6 個最準確的開花前線、網友實拍與在地祭典公告</div>
+        </div>
+        <span class="badge badge-cream">${SAKURA_SITES.length} 站直達</span>
+      </div>
+      <div class="sakura-site-grid">
+        ${SAKURA_SITES.map(
+          (site) => `
+          <a class="sakura-site-card" href="${esc(site.url)}" target="_blank" rel="noopener">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <strong style="font-size:14px;color:var(--text-main);">${esc(site.name)}</strong>
+              <span class="badge badge-coral">${esc(site.tag)}</span>
+            </div>
+            <div style="font-size:12.4px;color:var(--text-sub);line-height:1.55;">${esc(site.desc)}</div>
+            <div style="font-size:11.5px;color:var(--coral-deep);font-weight:600;margin-top:auto;padding-top:2px;">
+              開啟官網查看 ↗
+            </div>
+          </a>
+        `
+        ).join('')}
+      </div>
+    </div>
+
+    <!-- 自訂賞櫻追蹤清單 & 花況筆記（支援雲端同步與左滑刪除） -->
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">自訂賞櫻追蹤清單與筆記</div>
+          <div class="card-subtitle">收藏想追的實拍網址、IG 貼文或私房花點（雙端自動同步・左滑刪除）</div>
+        </div>
+        <span class="badge badge-sage">${customNotes.length} 筆</span>
+      </div>
+
+      <form id="sakuraNoteForm" style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+        <div class="form-row-2">
+          <input class="form-control" id="sakuraNoteTitle" placeholder="地點或追蹤標題（如：河口湖北岸櫻花迴廊）" required />
+          <input class="form-control" id="sakuraNoteUrl" type="url" placeholder="網址（選填，https://...）" />
+        </div>
+        <div style="display:flex;gap:8px;">
+          <input class="form-control" id="sakuraNoteText" placeholder="花況筆記、推車路線或預計造訪時間（選填）" />
+          <button type="submit" class="btn btn-primary btn-sm" style="flex-shrink:0;">＋ 新增</button>
+        </div>
+      </form>
+
+      ${
+        customNotes.length
+          ? `<div style="display:flex;flex-direction:column;gap:8px;">
+              ${customNotes
+                .map((n) => {
+                  const rowHtml = `
+                    <div style="background:var(--bg-page);border:1px solid var(--border-soft);border-radius:14px;padding:11px 13px;display:flex;flex-direction:column;gap:5px;">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                        <strong style="font-size:13.8px;color:var(--text-main);">${esc(n.title)}</strong>
+                        ${
+                          n.url
+                            ? `<a class="btn btn-xs btn-cream" href="${esc(n.url)}" target="_blank" rel="noopener">🔗 開啟連結</a>`
+                            : ''
+                        }
+                      </div>
+                      ${n.note ? `<div style="font-size:12.6px;color:var(--text-sub);line-height:1.55;">${esc(n.note)}</div>` : ''}
+                    </div>
+                  `;
+                  return wrapSwipeDeletable({
+                    type: 'sakura-note',
+                    id: n.id,
+                    rowMode: true,
+                    html: rowHtml
+                  });
+                })
+                .join('')}
+            </div>`
+          : `<div class="empty-state" style="padding:18px 12px;">還沒有自訂賞櫻筆記，上方可新增想追蹤的實拍網址或賞櫻提醒！</div>`
+      }
+    </div>
+  `;
+
+  root.querySelector('#sakuraOpenAiSettingsBtn')?.addEventListener('click', () => {
+    openSettingsModal('ai');
+  });
+
+  root.querySelector('#sakuraAiFetchBtn')?.addEventListener('click', async () => {
+    const apiKey = String(state.integrations?.geminiApiKey || '').trim();
+    if (!apiKey) {
+      showToast('請先在「設定」填入您的 Gemini API Key，即可聯網查詢最新花況！');
+      openSettingsModal('ai');
+      return;
+    }
+
+    ui.sakuraAiLoading = true;
+    ui.sakuraAiStatus = '正在聯網查詢河口湖與富士山最新櫻花開花預報...';
+    renderSakuraTab();
+
+    try {
+      const result = await fetchSakuraForecastWithGemini({
+        apiKey,
+        preferredModel: state.integrations?.geminiModel,
+        tripStartDate: state.tripMeta?.startDate || '',
+        tripEndDate: state.tripMeta?.endDate || '',
+        onProgress: (msg) => {
+          ui.sakuraAiStatus = msg;
+          renderSakuraTab();
+        }
+      });
+      state.sakuraTracker = {
+        ...(state.sakuraTracker || { id: 'sakura_main', customNotes: [] }),
+        aiForecast: result,
+        updatedAt: nowIso()
+      };
+      ui.sakuraAiLoading = false;
+      ui.sakuraAiStatus = '';
+      commitState(true);
+      showToast('🌸 已更新河口湖最新櫻花預報摘要！');
+    } catch (err) {
+      ui.sakuraAiLoading = false;
+      ui.sakuraAiStatus = err?.message || '查詢失敗，請稍後重試';
+      renderSakuraTab();
+    }
+  });
+
+  root.querySelector('#sakuraNoteForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const title = root.querySelector('#sakuraNoteTitle')?.value.trim() || '';
+    const url = root.querySelector('#sakuraNoteUrl')?.value.trim() || '';
+    const note = root.querySelector('#sakuraNoteText')?.value.trim() || '';
+    if (!title) return;
+
+    if (!Array.isArray(state.sakuraTracker.customNotes)) {
+      state.sakuraTracker.customNotes = [];
+    }
+    state.sakuraTracker.customNotes.push({
+      id: generateId('sakura_note'),
+      title,
+      url,
+      note,
+      updatedAt: nowIso(),
+      deleted: false
+    });
+    state.sakuraTracker.updatedAt = nowIso();
+    commitState(true);
+    showToast('🌸 已新增賞櫻追蹤筆記（並同步雲端）');
+  });
+
+  bindSwipeDeleteHandlers(root);
 }
 
 /* ==========================================================================
@@ -3713,9 +4639,20 @@ function openItineraryModal(existing, defaultDay = ui.selectedDay) {
         <textarea class="form-control" id="itNotes">${esc(item.notes || '')}</textarea>
       </div>
       <button type="submit" class="btn btn-primary btn-block">💾 儲存行程</button>
+      ${existing ? `<button type="button" class="btn btn-outline btn-block" id="modalDelItinBtn" style="color:var(--alert-deep);border-color:rgba(217,107,107,0.45);">🗑️ 刪除此筆行程</button>` : ''}
     </form>
   `,
     (body) => {
+      body.querySelector('#modalDelItinBtn')?.addEventListener('click', () => {
+        if (existing && confirm(`確定要刪除行程「${existing.title}」嗎？`)) {
+          existing.deleted = true;
+          existing.updatedAt = nowIso();
+          commitState(true);
+          closeModal();
+          showToast(`🗑️ 已刪除行程「${existing.title}」`);
+        }
+      });
+
       body.querySelector('#itinForm').addEventListener('submit', (e) => {
         e.preventDefault();
         const tags = {};
@@ -3820,9 +4757,17 @@ function openCarRentalModal() {
         <input type="text" class="form-control" id="crPhone" value="${esc(c.emergencyPhone)}" />
       </div>
       <button type="submit" class="btn btn-primary btn-block">💾 儲存租車資訊</button>
+      <button type="button" class="btn btn-outline btn-block" id="modalClearCarBtn" style="color:var(--alert-deep);border-color:rgba(217,107,107,0.45);">🗑️ 清除租車資料與日曆提醒</button>
     </form>
   `,
     (body) => {
+      body.querySelector('#modalClearCarBtn')?.addEventListener('click', () => {
+        if (confirm('確定要清除目前租車預約與對應的 Google 日曆提醒嗎？')) {
+          closeModal();
+          clearCarRentalRecord();
+        }
+      });
+
       body.querySelector('#carForm').addEventListener('submit', (e) => {
         e.preventDefault();
         Object.assign(c, {
@@ -4167,9 +5112,17 @@ function openHotelModal(existing) {
       <div class="form-group"><label class="form-label">停車場資訊</label><input class="form-control" id="hPark" value="${esc(h.nearby5min?.parking || '')}" /></div>
       <div class="form-group"><label class="form-label">夜間小兒科急診備忘</label><input class="form-control" id="hPed" value="${esc(h.nearby5min?.pediatric || '')}" /></div>
       <button type="submit" class="btn btn-primary btn-block">💾 儲存住宿</button>
+      ${existing ? `<button type="button" class="btn btn-outline btn-block" id="modalDelHotelBtn" style="color:var(--alert-deep);border-color:rgba(217,107,107,0.45);">🗑️ 刪除此筆住宿與日曆提醒</button>` : ''}
     </form>
   `,
     (body) => {
+      body.querySelector('#modalDelHotelBtn')?.addEventListener('click', () => {
+        if (existing && confirm(`確定要刪除住宿「${existing.name}」並同步移除日曆提醒嗎？`)) {
+          closeModal();
+          deleteHotelById(existing.id);
+        }
+      });
+
       body.querySelector('#hotelForm').addEventListener('submit', (e) => {
         e.preventDefault();
         const payload = {
@@ -4957,6 +5910,37 @@ function openSettingsModal(focusSection = null) {
         </p>
       </div>
 
+      <!-- Font Style Switcher (Live Preview + Cloud Sync) -->
+      <div id="fontSettingsSection" style="display:flex;flex-direction:column;gap:9px;border:1.5px solid var(--border-soft);border-radius:16px;padding:13px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <div style="font-weight:800;font-size:14.5px;">Aa 字體風格（即時預覽切換）</div>
+          <span class="badge badge-cream">雙端同步</span>
+        </div>
+        <p style="margin:0;font-size:12px;color:var(--text-sub);">保留溫柔奶油白配色，點選即可即時切換全站字體質感：</p>
+        <div class="font-theme-grid">
+          ${FONT_THEMES.map((f) => {
+            const isCurrent = (state.preferences?.fontTheme || 'jp-minimal') === f.key;
+            return `
+              <button type="button" class="font-theme-card ${isCurrent ? 'active' : ''}" data-select-font="${esc(f.key)}">
+                <div style="min-width:0;flex:1;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <strong style="font-size:13.5px;color:var(--text-main);">${esc(f.name)}</strong>
+                    <span class="badge ${isCurrent ? 'badge-coral' : 'badge-cream'}" style="font-size:10.5px;">${esc(f.tag)}</span>
+                  </div>
+                  <div class="font-sample-${esc(f.key)}" style="font-size:14px;color:var(--text-main);margin-top:3px;letter-spacing:0.03em;">
+                    ${esc(f.sample)}
+                  </div>
+                  <div style="font-size:11.5px;color:var(--text-sub);margin-top:2px;">${esc(f.desc)}</div>
+                </div>
+                <span style="font-size:15px;color:${isCurrent ? 'var(--coral-deep)' : 'var(--text-muted)'};flex-shrink:0;">
+                  ${isCurrent ? '✓' : '○'}
+                </span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
       <!-- Firebase Family Room Sync -->
       <form id="firebaseSyncForm" style="display:flex;flex-direction:column;gap:10px;border:1.5px solid var(--border-soft);border-radius:16px;padding:13px;">
         <div style="font-weight:900;font-size:15px;">☁️ Firebase Firestore 免註冊雙端即時同步</div>
@@ -5059,6 +6043,30 @@ function openSettingsModal(focusSection = null) {
     </div>
   `,
     (body) => {
+      // Live Font Theme Switcher
+      body.querySelectorAll('[data-select-font]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.selectFont;
+          applyFontTheme(key, { save: true });
+          body.querySelectorAll('[data-select-font]').forEach((card) => {
+            const active = card.dataset.selectFont === key;
+            card.classList.toggle('active', active);
+            const badge = card.querySelector('.badge');
+            if (badge) {
+              badge.classList.toggle('badge-coral', active);
+              badge.classList.toggle('badge-cream', !active);
+            }
+            const mark = card.lastElementChild;
+            if (mark) {
+              mark.textContent = active ? '✓' : '○';
+              mark.style.color = active ? 'var(--coral-deep)' : 'var(--text-muted)';
+            }
+          });
+          const themeObj = FONT_THEMES.find((f) => f.key === key);
+          showToast(`Aa 已切換為「${themeObj?.name || key}」字體風格`);
+        });
+      });
+
       // Secret visibility toggles
       body.querySelectorAll('[data-toggle-secret]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -5248,6 +6256,7 @@ function renderAll() {
   renderFlightHotelTab();
   renderFoodShopTab();
   renderPrepareTab();
+  renderSakuraTab();
 }
 
 function registerServiceWorker() {
@@ -5308,14 +6317,26 @@ function initApp() {
   });
   document.getElementById('bigCardCloseBtn')?.addEventListener('click', closeBigCard);
 
+  // Tap / Click outside pending-delete card automatically restores it
+  const dismissSwipeOutside = (e) => {
+    if (!activeSwipeDelWrap) return;
+    if (!activeSwipeDelWrap.contains(e.target)) {
+      closeActiveSwipeDelete();
+    }
+  };
+  document.addEventListener('touchstart', dismissSwipeOutside, { passive: true });
+  document.addEventListener('mousedown', dismissSwipeOutside);
+
   // Keyboard Escape
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      closeActiveSwipeDelete();
       closeModal();
       closeBigCard();
     }
   });
 
+  applyFontTheme(state.preferences?.fontTheme || 'jp-minimal', { save: false });
   renderAll();
   switchTab('home', { scrollTop: false });
   registerServiceWorker();
