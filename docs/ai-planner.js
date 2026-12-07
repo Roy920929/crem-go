@@ -7,9 +7,9 @@
  * - 內建 429 / 503 高負載自動降級備援模型與繁體中文友善提示
  */
 
-import { DEFAULT_GEMINI_MODEL } from './data.js';
+import { DEFAULT_GEMINI_MODEL, GEMINI_FALLBACK_MODELS, normalizeGeminiModelName } from './data.js';
 
-const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+const FALLBACK_MODELS = GEMINI_FALLBACK_MODELS;
 const UNVERIFIED_LABEL = '查無確切資訊，出發前請複查';
 
 export function containsInstagramUrl(text = '') {
@@ -278,7 +278,7 @@ function normalizePlaceItem(raw, idx) {
   };
 }
 
-async function callGeminiOnce({ apiKey, model, parts }) {
+async function callGeminiOnce({ apiKey, model, parts, useGoogleSearch = true }) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   // 注意：啟用 google_search 工具時「絕對不可」同時設 responseMimeType: "application/json"
@@ -289,11 +289,13 @@ async function callGeminiOnce({ apiKey, model, parts }) {
         parts
       }
     ],
-    tools: [{ google_search: {} }],
     generationConfig: {
       temperature: 0.3
     }
   };
+  if (useGoogleSearch) {
+    body.tools = [{ google_search: {} }];
+  }
 
   let resp;
   try {
@@ -305,6 +307,11 @@ async function callGeminiOnce({ apiKey, model, parts }) {
   } catch (err) {
     const netErr = new Error(`無法連線至 Gemini API，請確認網路連線（${err.message || 'Network Error'}）`);
     netErr.code = 'NETWORK';
+    netErr.httpStatus = 0;
+    netErr.apiStatus = 'NETWORK_ERROR';
+    netErr.rawMessage = err.message || 'Network Error';
+    netErr.model = model;
+    netErr.usedSearch = !!useGoogleSearch;
     throw netErr;
   }
 
@@ -321,6 +328,9 @@ async function callGeminiOnce({ apiKey, model, parts }) {
     const err = new Error(apiMsg);
     err.httpStatus = resp.status;
     err.apiStatus = apiStatus;
+    err.rawMessage = apiMsg;
+    err.model = model;
+    err.usedSearch = !!useGoogleSearch;
     throw err;
   }
 
@@ -338,7 +348,7 @@ async function callGeminiOnce({ apiKey, model, parts }) {
     .map((w) => ({ title: w.title || w.uri, uri: w.uri }))
     .slice(0, 6);
 
-  return { fullText, sources, model };
+  return { fullText, sources, model, usedSearch: !!useGoogleSearch };
 }
 
 function isOverloadOrRateLimit(err) {
@@ -355,32 +365,59 @@ function isOverloadOrRateLimit(err) {
   );
 }
 
-function formatFriendlyGeminiError(err, triedModels = []) {
-  if (!err) return 'AI 評估失敗，請稍後重試。';
-  if (err.code === 'NETWORK') return err.message;
+/**
+ * 判斷是否為免費版 API Key 無 Google Search Grounding 額度／權限導致的錯誤
+ * （遇 429 / 403 / 400 或 RESOURCE_EXHAUSTED 時立刻降級成不帶 google_search 重試）
+ */
+function shouldDowngradeSearch(err) {
+  if (!err || err.code === 'NETWORK') return false;
+  if (err.httpStatus === 429 || err.httpStatus === 403 || err.httpStatus === 400) return true;
+  const st = String(err.apiStatus || '').toUpperCase();
+  if (st === 'RESOURCE_EXHAUSTED' || st === 'PERMISSION_DENIED' || st === 'INVALID_ARGUMENT') return true;
+  const msg = String(err.message || '').toLowerCase();
+  return msg.includes('quota') || msg.includes('grounding') || msg.includes('google_search') || msg.includes('search');
+}
 
-  const status = err.httpStatus;
-  if (status === 401 || status === 403) {
-    return '🔑 Gemini API Key 無效或未啟用權限，請到「⚙️ 設定頁」檢查您的 API Key。';
+function formatAttemptLogEntry(model, usedSearch, err) {
+  const modeLabel = usedSearch ? '聯網' : '純模型';
+  const code = err?.httpStatus ? `HTTP ${err.httpStatus}` : err?.code || 'ERR';
+  const apiSt = err?.apiStatus ? ` (${err.apiStatus})` : '';
+  const raw = String(err?.rawMessage || err?.message || 'Unknown error').slice(0, 260);
+  return `[${model} / ${modeLabel}] ${code}${apiSt}: ${raw}`;
+}
+
+function buildFinalGeminiError(err, triedModels = [], attemptLogs = []) {
+  let msg = '❌ AI 評估失敗，請稍後重試。';
+  if (err) {
+    if (err.code === 'NETWORK') {
+      msg = err.message;
+    } else if (err.httpStatus === 401 || err.httpStatus === 403) {
+      msg = '🔑 Gemini API Key 無效或權限不足，請到「⚙️ 設定頁」檢查您的 API Key。';
+    } else if (err.httpStatus === 404) {
+      msg = `🤖 找不到指定的模型（${triedModels.join(' / ')}），請到設定頁確認模型名稱（建議使用 ${DEFAULT_GEMINI_MODEL}）。`;
+    } else if (isOverloadOrRateLimit(err)) {
+      msg = `⏳ Gemini 免費版與備援模型目前皆達額度上限或高負載（已嘗試：${triedModels.join(' → ')}），請稍候再試或展開下方檢視原始錯誤碼。`;
+    } else if (err.httpStatus === 400) {
+      msg = `⚠️ 請求參數異常（HTTP 400），請確認輸入內容或更換截圖後再試。`;
+    } else {
+      msg = `❌ AI 評估失敗：${err.message || '未知錯誤'}`;
+    }
   }
-  if (status === 404) {
-    return `🤖 找不到指定的模型（${triedModels.join(' / ')}），請到設定頁確認模型名稱（建議使用 ${DEFAULT_GEMINI_MODEL}）。`;
-  }
-  if (isOverloadOrRateLimit(err)) {
-    return `⏳ Gemini 伺服器目前高負載或已達免費額度上限（已嘗試備援模型：${triedModels.join(' → ')}），請過 30 秒後再試一次！`;
-  }
-  if (status === 400) {
-    return `⚠️ 請求參數異常（${err.message || 'HTTP 400'}），請確認輸入內容或更換截圖後再試。`;
-  }
-  return `❌ AI 評估失敗：${err.message || '未知錯誤'}`;
+  const finalErr = new Error(msg);
+  finalErr.httpStatus = err?.httpStatus || 0;
+  finalErr.apiStatus = err?.apiStatus || '';
+  finalErr.rawMessage = err?.rawMessage || err?.message || '';
+  finalErr.technicalDetails = attemptLogs.join('\n');
+  return finalErr;
 }
 
 /**
- * 執行 AI 智慧行程評估（支援 YouTube file_data 自動降級＋429/503 模型自動備援）
+ * 執行 AI 智慧行程評估（支援免費版 google_search 自動降級＋YouTube 降級＋新模型順序備援）
  */
 export async function evaluateItineraryWithGemini({
   apiKey,
   preferredModel,
+  enableSearch = true,
   targetDay,
   targetDateStr,
   targetWeekdayLabel,
@@ -397,13 +434,13 @@ export async function evaluateItineraryWithGemini({
     throw new Error('請先到右上角「⚙️ 設定頁」填入您的 Gemini API Key！');
   }
 
-  const primaryModel = String(preferredModel || '').trim() || DEFAULT_GEMINI_MODEL;
+  const primaryModel = normalizeGeminiModelName(preferredModel);
   const modelQueue = Array.from(new Set([primaryModel, ...FALLBACK_MODELS]));
 
   const combinedText = `${userText || ''}\n${userUrl || ''}`;
   const youtubeUrls = extractYouTubeUrls(combinedText);
 
-  const buildParts = (useYouTubeFileData) => {
+  const buildParts = (useYouTubeFileData, useSearch) => {
     const promptText = buildEvaluatorPrompt({
       targetDay,
       targetDateStr,
@@ -416,8 +453,10 @@ export async function evaluateItineraryWithGemini({
       youtubeNote:
         youtubeUrls.length > 0
           ? useYouTubeFileData
-            ? `已附加公開 YouTube 影片供直接解析：${youtubeUrls.join('、')}，請從影片中擷取推薦景點／餐廳並搭配 google_search 查核最新營業資訊。`
-            : `請透過 google_search 查詢以下 YouTube 影片介紹的景點／餐廳與最新營業資訊：${youtubeUrls.join('、')}`
+            ? `已附加公開 YouTube 影片供直接解析：${youtubeUrls.join('、')}，請從影片中擷取推薦景點／餐廳並評估營業與親子自駕建議。`
+            : useSearch
+              ? `請透過 google_search 查詢以下 YouTube 影片介紹的景點／餐廳與最新營業資訊：${youtubeUrls.join('、')}`
+              : `使用者提供了 YouTube 連結（${youtubeUrls.join('、')}），請依內建知識與使用者補充文字／截圖評估景點與親子自駕建議；不確定的營業時間請誠實標註「${UNVERIFIED_LABEL}」。`
           : ''
     });
 
@@ -448,90 +487,150 @@ export async function evaluateItineraryWithGemini({
 
   let lastError = null;
   const triedModels = [];
+  const attemptLogs = [];
   let youtubeDegraded = false;
+  let allowSearchForSession = enableSearch !== false;
+  let downgradedNoSearch = false;
+
+  const parseSuccessPayload = (result, model, modelIdx, searchUsed) => {
+    const parsed = extractJsonFromAiText(result.fullText);
+    const rawPlaces = Array.isArray(parsed?.places) ? parsed.places : [];
+    if (rawPlaces.length === 0) {
+      const emptyErr = new Error('AI 未從輸入中辨識出具體地點，請補充店名、景點名稱或截圖再試一次');
+      emptyErr.isParseEmpty = true;
+      throw emptyErr;
+    }
+    return {
+      modelUsed: model,
+      usedFallbackModel: modelIdx > 0,
+      youtubeDegraded,
+      searchUsed,
+      downgradedNoSearch,
+      overallSummary: String(
+        parsed?.overallSummary ||
+          (searchUsed
+            ? '已完成聯網查核與親子自駕評估，請勾選想加入的地點。'
+            : '已完成免費版 AI 評估，建議出發前透過 Google Maps 再次確認當日營業時間。')
+      ).trim(),
+      places: rawPlaces.map((p, idx) => normalizePlaceItem(p, idx)),
+      sources: searchUsed ? result.sources || [] : []
+    };
+  };
 
   for (let i = 0; i < modelQueue.length; i++) {
     const model = modelQueue[i];
     triedModels.push(model);
 
+    const tryYouTubeDirect = youtubeUrls.length > 0 && !youtubeDegraded;
+
+    // 階段 A：若啟用聯網查詢，先嘗試帶 google_search
+    if (allowSearchForSession) {
+      if (onProgress) {
+        onProgress(
+          i === 0
+            ? `✨ 正在以 ${model} 聯網查詢營業時間與評估順路度...`
+            : `⚡ 切換備援模型 ${model}（聯網查詢中）...`
+        );
+      }
+
+      try {
+        const result = await callGeminiOnce({
+          apiKey: cleanKey,
+          model,
+          parts: buildParts(tryYouTubeDirect, true),
+          useGoogleSearch: true
+        });
+        return parseSuccessPayload(result, model, i, true);
+      } catch (err) {
+        if (err?.isParseEmpty) throw err;
+        lastError = err;
+        attemptLogs.push(formatAttemptLogEntry(model, true, err));
+
+        // 1) 若是免費版 API 無 Search Grounding 額度（429/403/400/RESOURCE_EXHAUSTED）→ 立刻不帶 google_search 重試同一模型！
+        if (shouldDowngradeSearch(err)) {
+          allowSearchForSession = false;
+          downgradedNoSearch = true;
+          if (onProgress) {
+            onProgress(`ℹ️ 偵測到聯網查詢額度受限（HTTP ${err.httpStatus || 'ERR'}），自動降級為免費版純模型評估（${model}）...`);
+          }
+          try {
+            const noSearchRes = await callGeminiOnce({
+              apiKey: cleanKey,
+              model,
+              parts: buildParts(false, false),
+              useGoogleSearch: false
+            });
+            if (tryYouTubeDirect) youtubeDegraded = true;
+            return parseSuccessPayload(noSearchRes, model, i, false);
+          } catch (errNoSearch) {
+            if (errNoSearch?.isParseEmpty) throw errNoSearch;
+            lastError = errNoSearch;
+            attemptLogs.push(formatAttemptLogEntry(model, false, errNoSearch));
+            if (isOverloadOrRateLimit(errNoSearch) || errNoSearch.httpStatus === 404) {
+              continue;
+            }
+            throw buildFinalGeminiError(errNoSearch, triedModels, attemptLogs);
+          }
+        }
+
+        // 2) 503 / 404 → 換下一個備援模型
+        if (isOverloadOrRateLimit(err) || err.httpStatus === 404) {
+          continue;
+        }
+        throw buildFinalGeminiError(err, triedModels, attemptLogs);
+      }
+    }
+
+    // 階段 B：純模型模式（使用者手動關閉聯網，或前一個模型已觸發聯網自動降級）
     if (onProgress) {
       onProgress(
         i === 0
-          ? `✨ 正在以 ${model} 聯網查詢營業時間與評估順路度...`
-          : `⚡ 主模型尖峰忙碌，自動降級改用 ${model} 重試中...`
+          ? `✨ 正在以 ${model}（免費版純模型模式）評估景點與順路度...`
+          : `⚡ 自動切換備援模型 ${model}（純模型模式）重試中...`
       );
     }
 
-    // 若有公開 YouTube 連結，先嘗試 file_data.file_uri；若 400 類錯誤則自動降級成 google_search 文字查詢
-    const tryYouTubeDirect = youtubeUrls.length > 0 && !youtubeDegraded;
     try {
       const result = await callGeminiOnce({
         apiKey: cleanKey,
         model,
-        parts: buildParts(tryYouTubeDirect)
+        parts: buildParts(tryYouTubeDirect, false),
+        useGoogleSearch: false
       });
-
-      const parsed = extractJsonFromAiText(result.fullText);
-      const rawPlaces = Array.isArray(parsed?.places) ? parsed.places : [];
-      if (rawPlaces.length === 0) {
-        throw new Error('AI 未從輸入中辨識出具體地點，請補充店名、景點名稱或截圖再試一次');
-      }
-
-      return {
-        modelUsed: model,
-        usedFallbackModel: i > 0,
-        youtubeDegraded,
-        overallSummary: String(parsed?.overallSummary || '已完成聯網查核與親子自駕評估，請勾選想加入的地點。').trim(),
-        places: rawPlaces.map((p, idx) => normalizePlaceItem(p, idx)),
-        sources: result.sources || []
-      };
+      return parseSuccessPayload(result, model, i, false);
     } catch (err) {
+      if (err?.isParseEmpty) throw err;
       lastError = err;
+      attemptLogs.push(formatAttemptLogEntry(model, false, err));
 
-      // YouTube file_data 失敗（非 429/503/401/403）→ 立刻降級用網址＋google_search 重試同一模型
-      if (tryYouTubeDirect && !isOverloadOrRateLimit(err) && err.httpStatus !== 401 && err.httpStatus !== 403) {
+      // 若是 YouTube file_data 導致 400，改純文字重試一次同一模型
+      if (tryYouTubeDirect && err.httpStatus === 400) {
         youtubeDegraded = true;
-        if (onProgress) {
-          onProgress(`🔄 影片直讀受限，自動降級透過 Google 搜尋查詢 YouTube 景點中（${model}）...`);
-        }
         try {
-          const fallbackRes = await callGeminiOnce({
+          const retryRes = await callGeminiOnce({
             apiKey: cleanKey,
             model,
-            parts: buildParts(false)
+            parts: buildParts(false, false),
+            useGoogleSearch: false
           });
-          const parsed = extractJsonFromAiText(fallbackRes.fullText);
-          const rawPlaces = Array.isArray(parsed?.places) ? parsed.places : [];
-          if (rawPlaces.length === 0) {
-            throw new Error('AI 未從輸入中辨識出具體地點，請補充店名、景點名稱或截圖再試一次');
-          }
-          return {
-            modelUsed: model,
-            usedFallbackModel: i > 0,
-            youtubeDegraded: true,
-            overallSummary: String(parsed?.overallSummary || '已完成聯網查核與親子自駕評估，請勾選想加入的地點。').trim(),
-            places: rawPlaces.map((p, idx) => normalizePlaceItem(p, idx)),
-            sources: fallbackRes.sources || []
-          };
-        } catch (err2) {
-          lastError = err2;
-          if (!isOverloadOrRateLimit(err2) && err2.httpStatus !== 404) {
-            throw new Error(formatFriendlyGeminiError(err2, triedModels));
-          }
-          continue;
+          return parseSuccessPayload(retryRes, model, i, false);
+        } catch (errYt) {
+          if (errYt?.isParseEmpty) throw errYt;
+          lastError = errYt;
+          attemptLogs.push(formatAttemptLogEntry(model, false, errYt));
+          if (isOverloadOrRateLimit(errYt) || errYt.httpStatus === 404) continue;
+          throw buildFinalGeminiError(errYt, triedModels, attemptLogs);
         }
       }
 
-      // 429 / 503 / 404 才降級下一個備援模型
       if (isOverloadOrRateLimit(err) || err.httpStatus === 404) {
         continue;
       }
-
-      throw new Error(formatFriendlyGeminiError(err, triedModels));
+      throw buildFinalGeminiError(err, triedModels, attemptLogs);
     }
   }
 
-  throw new Error(formatFriendlyGeminiError(lastError, triedModels));
+  throw buildFinalGeminiError(lastError, triedModels, attemptLogs);
 }
 
 /**
@@ -573,11 +672,12 @@ export function buildItineraryPayloadFromAiPlace(place, dayNum, customTime) {
 }
 
 /**
- * ✨ AI 聯網查詢河口湖／富士山最新櫻花開花與滿開預報（Gemini + google_search）
+ * ✨ AI 查詢河口湖／富士山最新櫻花開花與滿開預報（新模型順序＋免費版 google_search 自動降級）
  */
 export async function fetchSakuraForecastWithGemini({
   apiKey,
   preferredModel,
+  enableSearch = true,
   tripStartDate = '',
   tripEndDate = '',
   onProgress
@@ -587,11 +687,15 @@ export async function fetchSakuraForecastWithGemini({
     throw new Error('請先到右上角「設定」填入您的 Gemini API Key！');
   }
 
-  const primaryModel = String(preferredModel || '').trim() || DEFAULT_GEMINI_MODEL;
+  const primaryModel = normalizeGeminiModelName(preferredModel);
   const modelQueue = Array.from(new Set([primaryModel, ...FALLBACK_MODELS]));
   const targetYear = (tripStartDate && tripStartDate.slice(0, 4)) || String(new Date().getFullYear());
 
-  const prompt = `請使用 Google 搜尋查詢「日本富士山・河口湖・新倉山淺間公園（山梨縣富士五湖）」${targetYear} 年最新的櫻花開花預測與即時花況（參考日本氣象株式會社、Weathernews、tenki.jp、Weathermap、Walkerplus 或富士河口湖觀光聯盟）。
+  const makeSakuraPrompt = (useSearch) => `${
+    useSearch
+      ? `請使用 Google 搜尋查詢「日本富士山・河口湖・新倉山淺間公園（山梨縣富士五湖）」${targetYear} 年最新的櫻花開花預測與即時花況（參考日本氣象株式會社、Weathernews、tenki.jp、Weathermap、Walkerplus 或富士河口湖觀光聯盟）。`
+      : `請依據歷年日本氣象廳與河口湖賞櫻紀錄，為「日本富士山・河口湖・新倉山淺間公園（山梨縣富士五湖）」整理 ${targetYear} 年櫻花花期常年預估與親子賞櫻攻略（並註明目前為未即時聯網推估，出發前請核對日本氣象網站）。`
+  }
 
 使用者預計旅遊日期：${tripStartDate || '未指定'} ～ ${tripEndDate || '未指定'}
 
@@ -611,42 +715,105 @@ export async function fetchSakuraForecastWithGemini({
 
   let lastError = null;
   const triedModels = [];
+  const attemptLogs = [];
+  let allowSearchForSession = enableSearch !== false;
+  let downgradedNoSearch = false;
+
+  const parseSakuraPayload = (result, model, modelIdx, searchUsed) => {
+    const parsed = extractJsonFromAiText(result.fullText);
+    return {
+      year: String(parsed?.year || targetYear),
+      bloomDate: String(parsed?.bloomDate || '常年約 4 月上旬開花（請以日本氣象網站最新公告為準）'),
+      fullBloomDate: String(parsed?.fullBloomDate || '常年約 4 月上旬～中旬滿開'),
+      currentStatus: String(
+        parsed?.currentStatus || (searchUsed ? '已完成最新聯網查詢' : '已依歷年河口湖花期整理預估（未即時聯網）')
+      ),
+      tripMatchAdvice: String(parsed?.tripMatchAdvice || ''),
+      spots: Array.isArray(parsed?.spots) ? parsed.spots.slice(0, 5) : [],
+      sources: searchUsed ? result.sources || [] : [],
+      modelUsed: model,
+      usedFallbackModel: modelIdx > 0,
+      searchUsed,
+      downgradedNoSearch,
+      updatedAt: new Date().toISOString()
+    };
+  };
 
   for (let i = 0; i < modelQueue.length; i++) {
     const model = modelQueue[i];
     triedModels.push(model);
+
+    if (allowSearchForSession) {
+      if (onProgress) {
+        onProgress(
+          i === 0
+            ? `正在以 ${model} 聯網查詢河口湖最新櫻花開花與滿開預報...`
+            : `切換備援模型 ${model}（聯網查詢櫻花預報中）...`
+        );
+      }
+      try {
+        const result = await callGeminiOnce({
+          apiKey: cleanKey,
+          model,
+          parts: [{ text: makeSakuraPrompt(true) }],
+          useGoogleSearch: true
+        });
+        return parseSakuraPayload(result, model, i, true);
+      } catch (err) {
+        lastError = err;
+        attemptLogs.push(formatAttemptLogEntry(model, true, err));
+
+        // 免費版無 Search Grounding 額度 → 立刻不帶 google_search 重試同一模型
+        if (shouldDowngradeSearch(err)) {
+          allowSearchForSession = false;
+          downgradedNoSearch = true;
+          if (onProgress) {
+            onProgress(`ℹ️ 聯網額度受限（HTTP ${err.httpStatus || 'ERR'}），自動降級為免費版 AI 模式查詢（${model}）...`);
+          }
+          try {
+            const resNoSearch = await callGeminiOnce({
+              apiKey: cleanKey,
+              model,
+              parts: [{ text: makeSakuraPrompt(false) }],
+              useGoogleSearch: false
+            });
+            return parseSakuraPayload(resNoSearch, model, i, false);
+          } catch (err2) {
+            lastError = err2;
+            attemptLogs.push(formatAttemptLogEntry(model, false, err2));
+            if (isOverloadOrRateLimit(err2) || err2.httpStatus === 404) continue;
+            throw buildFinalGeminiError(err2, triedModels, attemptLogs);
+          }
+        }
+
+        if (isOverloadOrRateLimit(err) || err.httpStatus === 404) continue;
+        throw buildFinalGeminiError(err, triedModels, attemptLogs);
+      }
+    }
+
+    // 純模型模式
     if (onProgress) {
       onProgress(
         i === 0
-          ? `正在以 ${model} 聯網查詢河口湖最新櫻花開花與滿開預報...`
-          : `主模型尖峰忙碌，改用 ${model} 查詢櫻花預報中...`
+          ? `正在以 ${model}（免費版純模型模式）整理河口湖櫻花預報...`
+          : `切換備援模型 ${model}（純模型模式）重試中...`
       );
     }
-
     try {
       const result = await callGeminiOnce({
         apiKey: cleanKey,
         model,
-        parts: [{ text: prompt }]
+        parts: [{ text: makeSakuraPrompt(false) }],
+        useGoogleSearch: false
       });
-      const parsed = extractJsonFromAiText(result.fullText);
-      return {
-        year: String(parsed?.year || targetYear),
-        bloomDate: String(parsed?.bloomDate || '常年約 4 月上旬開花（請以日本氣象廳最新公告為準）'),
-        fullBloomDate: String(parsed?.fullBloomDate || '常年約 4 月上旬～中旬滿開'),
-        currentStatus: String(parsed?.currentStatus || '已完成最新聯網查詢'),
-        tripMatchAdvice: String(parsed?.tripMatchAdvice || ''),
-        spots: Array.isArray(parsed?.spots) ? parsed.spots.slice(0, 5) : [],
-        sources: result.sources || [],
-        modelUsed: model,
-        updatedAt: new Date().toISOString()
-      };
+      return parseSakuraPayload(result, model, i, false);
     } catch (err) {
       lastError = err;
+      attemptLogs.push(formatAttemptLogEntry(model, false, err));
       if (isOverloadOrRateLimit(err) || err.httpStatus === 404) continue;
-      throw new Error(formatFriendlyGeminiError(err, triedModels));
+      throw buildFinalGeminiError(err, triedModels, attemptLogs);
     }
   }
 
-  throw new Error(formatFriendlyGeminiError(lastError, triedModels));
+  throw buildFinalGeminiError(lastError, triedModels, attemptLogs);
 }

@@ -107,6 +107,7 @@ const ui = {
   carRentalExpanded: false,
   sakuraAiLoading: false,
   sakuraAiStatus: '',
+  sakuraAiErrorDetails: '',
 
   // Map state
   mapCategory: 'all',
@@ -125,9 +126,91 @@ const ui = {
   // Packing state
   activePackingCat: 'all',
 
+  // Horizontal scroll position memory (prevents snap-back to left on re-render)
+  hScrollMap: {},
+
   // Sync status
   syncStatus: { status: 'local', detail: '純本機模式' }
 };
+
+function snapshotHorizontalScrolls(container) {
+  if (!container) return {};
+  const snap = {};
+  container.querySelectorAll('[data-hscroll-key]').forEach((el) => {
+    const key = el.dataset.hscrollKey;
+    if (!key) return;
+    // 若容器目前被隱藏（display:none），clientWidth 為 0，不要覆蓋已記住的有效捲動位置
+    if (el.clientWidth > 0) {
+      snap[key] = el.scrollLeft;
+      ui.hScrollMap[key] = el.scrollLeft;
+    } else if (typeof ui.hScrollMap[key] === 'number') {
+      snap[key] = ui.hScrollMap[key];
+    }
+  });
+  return snap;
+}
+
+function ensureActiveItemVisibleInScroller(scroller, activeEl, { smooth = true } = {}) {
+  if (!scroller || !activeEl) return;
+  const viewW = scroller.clientWidth;
+  if (viewW <= 0 || scroller.scrollWidth <= viewW + 2) return;
+  const scrollerRect = scroller.getBoundingClientRect();
+  const itemRect = activeEl.getBoundingClientRect();
+  if (scrollerRect.width <= 0 || itemRect.width <= 0) return;
+
+  const pad = 12;
+  const isClippedLeft = itemRect.left < scrollerRect.left + pad;
+  const isClippedRight = itemRect.right > scrollerRect.right - pad;
+  if (!isClippedLeft && !isClippedRight) return;
+
+  const itemLeftInScroll = scroller.scrollLeft + (itemRect.left - scrollerRect.left);
+  const maxScroll = Math.max(0, scroller.scrollWidth - viewW);
+  const targetLeft = Math.max(0, Math.min(maxScroll, itemLeftInScroll - (viewW - itemRect.width) / 2));
+
+  if (smooth && typeof scroller.scrollTo === 'function') {
+    scroller.scrollTo({ left: targetLeft, behavior: 'smooth' });
+  } else {
+    scroller.scrollLeft = targetLeft;
+  }
+  const key = scroller.dataset.hscrollKey;
+  if (key) ui.hScrollMap[key] = targetLeft;
+}
+
+function bindHorizontalScrollTracking(container) {
+  if (!container) return;
+  container.querySelectorAll('[data-hscroll-key]').forEach((el) => {
+    if (el.dataset.hscrollBound === '1') return;
+    el.dataset.hscrollBound = '1';
+    el.addEventListener(
+      'scroll',
+      () => {
+        if (el.clientWidth > 0 && el.dataset.hscrollKey) {
+          ui.hScrollMap[el.dataset.hscrollKey] = el.scrollLeft;
+        }
+      },
+      { passive: true }
+    );
+  });
+}
+
+function restoreHorizontalScrolls(container, snap = {}, { activeSelector = '.active', adjustActive = true } = {}) {
+  if (!container) return;
+  bindHorizontalScrollTracking(container);
+  container.querySelectorAll('[data-hscroll-key]').forEach((el) => {
+    const key = el.dataset.hscrollKey;
+    const saved = Object.prototype.hasOwnProperty.call(snap, key) ? snap[key] : ui.hScrollMap[key];
+    if (typeof saved === 'number' && !Number.isNaN(saved) && el.clientWidth > 0) {
+      // 立刻同步還原 scrollLeft，避免任何瞬間跳回 0 的閃爍
+      el.scrollLeft = saved;
+    }
+    if (adjustActive && activeSelector && el.clientWidth > 0) {
+      const activeEl = el.querySelector(activeSelector);
+      if (activeEl) {
+        ensureActiveItemVisibleInScroller(el, activeEl, { smooth: true });
+      }
+    }
+  });
+}
 
 /* ==========================================================================
    Cloud Sync Manager
@@ -164,6 +247,25 @@ function esc(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function renderAiErrorBoxHtml(message, technicalDetails = '') {
+  const detailText = String(technicalDetails || '').trim();
+  return `
+    <div class="ai-status-box is-error" style="flex-direction:column;align-items:stretch;gap:6px;">
+      <div>${esc(message || 'AI 評估發生錯誤')}</div>
+      ${
+        detailText
+          ? `
+          <details style="font-size:11.5px;font-weight:500;color:var(--text-main);background:rgba(255,255,255,0.68);border:1px solid rgba(217,107,107,0.3);border-radius:10px;padding:6px 9px;">
+            <summary style="cursor:pointer;font-weight:700;color:var(--alert-deep);">查看實際 HTTP 狀態碼與 Google API 原始錯誤</summary>
+            <pre style="margin:6px 0 0;white-space:pre-wrap;word-break:break-word;font-family:monospace;font-size:11px;line-height:1.45;color:var(--text-main);">${esc(detailText)}</pre>
+          </details>
+        `
+          : ''
+      }
+    </div>
+  `;
 }
 
 function showToast(msg) {
@@ -878,6 +980,16 @@ function switchTab(tabName, options = {}) {
   if (targetTab === 'map') {
     ensureLeafletMap();
     scheduleMapInvalidate(true, 150);
+  } else if (targetTab === 'itinerary') {
+    restoreHorizontalScrolls(document.getElementById('itineraryRoot'), {}, {
+      activeSelector: '.day-tab-btn.active, .itin-plan-chip.active',
+      adjustActive: true
+    });
+  } else if (targetTab === 'planner') {
+    restoreHorizontalScrolls(document.getElementById('plannerRoot'), {}, {
+      activeSelector: '.plan-capsule-btn.active',
+      adjustActive: true
+    });
   }
 }
 
@@ -1546,6 +1658,9 @@ function renderItineraryTab() {
   const root = document.getElementById('itineraryRoot');
   if (!root) return;
 
+  // 保底快照：在任何重繪前先記錄天數列與所有橫向方案列的 scrollLeft
+  const hSnap = snapshotHorizontalScrolls(root);
+
   const totalDays = getTripTotalDays();
   if (ui.selectedDay > totalDays) ui.selectedDay = totalDays;
 
@@ -1576,7 +1691,7 @@ function renderItineraryTab() {
             return `
               <div class="itin-route-quick-row">
                 <span class="itin-route-quick-label">${esc(daysText)} 方案</span>
-                <div class="scroll-pills" style="flex:1;min-width:0;padding-bottom:0;">
+                <div class="scroll-pills" data-hscroll-key="itin-plan-${esc(br.id)}" style="flex:1;min-width:0;padding-bottom:0;">
                   ${br.plans
                     .map((p) => {
                       const isSel = p.id === br.selectedPlanId;
@@ -1606,17 +1721,12 @@ function renderItineraryTab() {
     `
       : '';
 
-  // Day Selector Pills
-  const dayTabsHtml = Array.from({ length: totalDays }, (_, i) => i + 1)
-    .map(
-      (d) => `
-      <button type="button" class="day-tab-btn ${ui.selectedDay === d ? 'active' : ''}" data-select-day="${d}">
-        <span class="day-tab-num">Day ${d}</span>
-        <span class="day-tab-date">${esc(formatDayDate(d) || `第 ${d} 天`)}</span>
-      </button>
-    `
-    )
-    .join('');
+  // Day Selector Signature — 只要天數與日期未變，切換天數時絕不重建天數列 DOM
+  const daysMetaList = Array.from({ length: totalDays }, (_, i) => {
+    const d = i + 1;
+    return { day: d, label: formatDayDate(d) || `第 ${d} 天` };
+  });
+  const daySig = daysMetaList.map((m) => `${m.day}:${m.label}`).join('|');
 
   // Empty state or Compact / Detail list
   let itinBodyHtml = '';
@@ -1721,145 +1831,222 @@ function renderItineraryTab() {
     `;
   }
 
-  root.innerHTML = `
-    <div class="fold-grid fold-grid-itin">
-      <div class="itin-slim-bar">
-        <div class="itin-route-strip">
-          <div class="itin-view-toggle" role="group" aria-label="行程檢視模式">
-            <button type="button" class="itin-view-btn ${isCompact ? 'active' : ''}" data-itin-view="compact">大表</button>
-            <button type="button" class="itin-view-btn ${!isCompact ? 'active' : ''}" data-itin-view="detail">細項</button>
+  // 1) 初始化持久骨架（僅首次建立，避免切換天數時銷毀上方天數捲動列）
+  let dayScrollEl = root.querySelector('#itinDayScroll');
+  if (!dayScrollEl) {
+    root.innerHTML = `
+      <div class="fold-grid fold-grid-itin">
+        <div class="itin-slim-bar">
+          <div class="itin-route-strip">
+            <div class="itin-view-toggle" role="group" aria-label="行程檢視模式">
+              <button type="button" class="itin-view-btn" data-itin-view="compact">大表</button>
+              <button type="button" class="itin-view-btn" data-itin-view="detail">細項</button>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn btn-xs btn-ai-sparkle" id="itinBarAiEvalBtn">✨ AI 加入</button>
+              <button type="button" class="btn btn-xs btn-primary" id="itinBarAddBtn">＋ 新增</button>
+            </div>
           </div>
-          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-            <button type="button" class="btn btn-xs btn-ai-sparkle" data-ai-eval-itin="${ui.selectedDay}">✨ AI 加入</button>
-            <button type="button" class="btn btn-xs btn-primary" data-add-itin-day="${ui.selectedDay}">＋ 新增</button>
-          </div>
+
+          <div class="scroll-pills" id="itinDayScroll" data-hscroll-key="itin-days"></div>
+
+          <div id="itinQuickRouteSlot"></div>
+
+          <div id="itinMetaRow" style="font-size:12px;color:var(--text-sub);display:flex;justify-content:space-between;align-items:center;"></div>
         </div>
 
-        <div class="scroll-pills">
-          ${dayTabsHtml}
-          <button type="button" class="day-tab-btn" id="addExtraDayBtn" style="border-style:dashed;">
-            <span class="day-tab-num">＋</span>
-            <span class="day-tab-date">加一天</span>
-          </button>
-        </div>
-
-        ${quickRouteBarHtml}
-
-        <div style="font-size:12px;color:var(--text-sub);display:flex;justify-content:space-between;align-items:center;">
-          <span>Day ${ui.selectedDay}・${esc(formatDayDate(ui.selectedDay) || '')}</span>
-          <span>已造訪 <strong>${visitedCount} / ${dayItems.length}</strong> 站</span>
-        </div>
+        <div class="fold-col" id="itinBodySlot"></div>
       </div>
+    `;
 
-      <div class="fold-col">
-        ${itinBodyHtml}
-      </div>
-    </div>
-  `;
+    dayScrollEl = root.querySelector('#itinDayScroll');
 
-  // View Mode Switch (大表 / 細項)
-  root.querySelectorAll('[data-itin-view]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      ui.itineraryViewMode = btn.dataset.itinView === 'detail' ? 'detail' : 'compact';
-      try {
-        localStorage.setItem(ITIN_VIEW_KEY, ui.itineraryViewMode);
-      } catch {
-        // ignore
-      }
-      renderItineraryTab();
+    // 綁定頂部持久按鈕（讀取即時 ui.selectedDay，永不失效）
+    root.querySelectorAll('[data-itin-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.itineraryViewMode = btn.dataset.itinView === 'detail' ? 'detail' : 'compact';
+        try {
+          localStorage.setItem(ITIN_VIEW_KEY, ui.itineraryViewMode);
+        } catch {
+          // ignore
+        }
+        renderItineraryTab();
+      });
     });
-  });
 
-  // Instant Route Switcher directly on Itinerary Page (syncs to Firebase Firestore!)
-  root.querySelectorAll('[data-quick-switch-branch]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const brId = btn.dataset.quickSwitchBranch;
-      const planId = btn.dataset.quickSwitchPlan;
-      const br = (state.routePlanner?.branches || []).find((b) => b.id === brId && !b.deleted);
-      const pl = br?.plans?.find((p) => p.id === planId);
-      if (!br || !pl) return;
-      if (br.selectedPlanId === pl.id) {
-        showToast(`目前已套用 ${pl.code}：${pl.title}`);
-        return;
-      }
-      br.selectedPlanId = pl.id;
-      br.updatedAt = nowIso();
-      state.routePlanner.updatedAt = nowIso();
-      applyRoutePlannerToItinerary(state);
-      // 若切換的分支涵蓋其他天，讓使用者留在對應天數方便立刻看到變化
-      if (Array.isArray(br.targetDays) && br.targetDays.length > 0 && !br.targetDays.map(Number).includes(ui.selectedDay)) {
-        ui.selectedDay = Number(br.targetDays[0]);
-      }
-      commitState(true);
-      showToast(`已切換為 ${pl.code}（${pl.title}）並同步至行程表`);
-    });
-  });
-
-  root.querySelector('#emptyGoPlannerBtn')?.addEventListener('click', () => switchTab('planner'));
-
-  root.querySelectorAll('[data-select-day]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      ui.selectedDay = Number(btn.dataset.selectDay);
-      renderItineraryTab();
-    });
-  });
-
-  root.querySelector('#addExtraDayBtn')?.addEventListener('click', () => {
-    const newDay = totalDays + 1;
-    if (state.tripInfo.startDate) {
-      const d = new Date(`${state.tripInfo.startDate}T00:00:00`);
-      d.setDate(d.getDate() + newDay - 1);
-      state.tripInfo.endDate = d.toISOString().slice(0, 10);
-      state.tripInfo.updatedAt = nowIso();
-    }
-    ui.selectedDay = newDay;
-    commitState(true);
-    showToast(`已新增 Day ${newDay}`);
-  });
-
-  root.querySelectorAll('[data-add-itin-day]').forEach((btn) => {
-    btn.addEventListener('click', () => openItineraryModal(null, Number(btn.dataset.addItinDay)));
-  });
-
-  root.querySelectorAll('[data-ai-eval-itin]').forEach((btn) => {
-    btn.addEventListener('click', () =>
+    root.querySelector('#itinBarAiEvalBtn')?.addEventListener('click', () => {
       openAiPlannerModal({
         targetMode: 'itinerary',
-        defaultDay: Number(btn.dataset.aiEvalItin) || ui.selectedDay
-      })
-    );
-  });
+        defaultDay: ui.selectedDay
+      });
+    });
 
-  root.querySelectorAll('[data-toggle-visited]').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const item = state.itinerary.find((i) => i.id === btn.dataset.toggleVisited);
-      if (item) {
-        item.visited = !item.visited;
-        item.updatedAt = nowIso();
+    root.querySelector('#itinBarAddBtn')?.addEventListener('click', () => {
+      openItineraryModal(null, ui.selectedDay);
+    });
+
+    // 天數點擊使用事件委派，不需每次重綁
+    dayScrollEl.addEventListener('click', (e) => {
+      const addBtn = e.target.closest('#addExtraDayBtn');
+      if (addBtn) {
+        const currentTotal = getTripTotalDays();
+        const newDay = currentTotal + 1;
+        if (state.tripInfo.startDate) {
+          const d = new Date(`${state.tripInfo.startDate}T00:00:00Z`);
+          d.setUTCDate(d.getUTCDate() + newDay - 1);
+          state.tripInfo.endDate = d.toISOString().slice(0, 10);
+          state.tripInfo.updatedAt = nowIso();
+        }
+        ui.selectedDay = newDay;
         commitState(true);
-        showToast(item.visited ? `已造訪「${item.title}」` : `已取消造訪標記`);
+        showToast(`已新增 Day ${newDay}`);
+        return;
+      }
+
+      const dayBtn = e.target.closest('[data-select-day]');
+      if (dayBtn) {
+        const nextDay = Number(dayBtn.dataset.selectDay);
+        if (nextDay && nextDay !== ui.selectedDay) {
+          ui.selectedDay = nextDay;
+          renderItineraryTab();
+        }
       }
     });
+
+    bindHorizontalScrollTracking(root);
+  }
+
+  // 2) 更新檢視模式切換鈕的 active 狀態
+  root.querySelectorAll('[data-itin-view]').forEach((btn) => {
+    const active = (btn.dataset.itinView === 'detail') === !isCompact;
+    btn.classList.toggle('active', active);
   });
 
-  // Compact row click -> open Detail Drawer
-  root.querySelectorAll('[data-open-itin-detail]').forEach((row) => {
-    row.addEventListener('click', () => {
-      const item = state.itinerary.find((i) => i.id === row.dataset.openItinDetail);
-      if (item) openItineraryDetailDrawer(item);
+  // 3) 只有天數增減或日期變動時才重建天數列 DOM，一般切換天數僅切換 .active 樣式（零彈回）
+  if (dayScrollEl.dataset.daysSig !== daySig) {
+    dayScrollEl.innerHTML = `
+      ${daysMetaList
+        .map(
+          (m) => `
+        <button type="button" class="day-tab-btn ${ui.selectedDay === m.day ? 'active' : ''}" data-select-day="${m.day}">
+          <span class="day-tab-num">Day ${m.day}</span>
+          <span class="day-tab-date">${esc(m.label)}</span>
+        </button>
+      `
+        )
+        .join('')}
+      <button type="button" class="day-tab-btn" id="addExtraDayBtn" style="border-style:dashed;">
+        <span class="day-tab-num">＋</span>
+        <span class="day-tab-date">加一天</span>
+      </button>
+    `;
+    dayScrollEl.dataset.daysSig = daySig;
+  } else {
+    dayScrollEl.querySelectorAll('[data-select-day]').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.selectDay) === ui.selectedDay);
     });
+  }
+
+  // 保底立刻同步還原天數列 scrollLeft；若被選中的天數按鈕被邊緣截斷才平滑微調置中
+  restoreHorizontalScrolls(dayScrollEl.parentElement, hSnap, {
+    activeSelector: '.day-tab-btn.active',
+    adjustActive: true
   });
 
-  root.querySelectorAll('[data-edit-itin]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const item = state.itinerary.find((i) => i.id === btn.dataset.editItin);
-      if (item) openItineraryModal(item);
+  // 4) 局部更新方案快速切換列，並同步還原其橫向捲動位置（避免點 Plan D/E 時跳回 Plan A）
+  const quickRouteSlot = root.querySelector('#itinQuickRouteSlot');
+  if (quickRouteSlot) {
+    const quickSnap = snapshotHorizontalScrolls(quickRouteSlot);
+    Object.assign(hSnap, quickSnap);
+    quickRouteSlot.innerHTML = quickRouteBarHtml;
+    restoreHorizontalScrolls(quickRouteSlot, hSnap, {
+      activeSelector: '.itin-plan-chip.active',
+      adjustActive: true
     });
-  });
 
-  bindCommonCopyAndMapcode(root);
-  bindSwipeDeleteHandlers(root);
+    quickRouteSlot.querySelectorAll('[data-quick-switch-branch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const brId = btn.dataset.quickSwitchBranch;
+        const planId = btn.dataset.quickSwitchPlan;
+        const br = (state.routePlanner?.branches || []).find((b) => b.id === brId && !b.deleted);
+        const pl = br?.plans?.find((p) => p.id === planId);
+        if (!br || !pl) return;
+        if (br.selectedPlanId === pl.id) {
+          showToast(`目前已套用 ${pl.code}：${pl.title}`);
+          return;
+        }
+        br.selectedPlanId = pl.id;
+        br.updatedAt = nowIso();
+        state.routePlanner.updatedAt = nowIso();
+        applyRoutePlannerToItinerary(state);
+        if (Array.isArray(br.targetDays) && br.targetDays.length > 0 && !br.targetDays.map(Number).includes(ui.selectedDay)) {
+          ui.selectedDay = Number(br.targetDays[0]);
+        }
+        commitState(true);
+        showToast(`已切換為 ${pl.code}（${pl.title}）並同步至行程表`);
+      });
+    });
+  }
+
+  // 5) 局部更新當日統計列
+  const metaRow = root.querySelector('#itinMetaRow');
+  if (metaRow) {
+    metaRow.innerHTML = `
+      <span>Day ${ui.selectedDay}・${esc(formatDayDate(ui.selectedDay) || '')}</span>
+      <span>已造訪 <strong>${visitedCount} / ${dayItems.length}</strong> 站</span>
+    `;
+  }
+
+  // 6) 局部更新行程列表主體
+  const bodySlot = root.querySelector('#itinBodySlot');
+  if (bodySlot) {
+    bodySlot.innerHTML = itinBodyHtml;
+
+    bodySlot.querySelector('#emptyGoPlannerBtn')?.addEventListener('click', () => switchTab('planner'));
+
+    bodySlot.querySelectorAll('[data-add-itin-day]').forEach((btn) => {
+      btn.addEventListener('click', () => openItineraryModal(null, Number(btn.dataset.addItinDay)));
+    });
+
+    bodySlot.querySelectorAll('[data-ai-eval-itin]').forEach((btn) => {
+      btn.addEventListener('click', () =>
+        openAiPlannerModal({
+          targetMode: 'itinerary',
+          defaultDay: Number(btn.dataset.aiEvalItin) || ui.selectedDay
+        })
+      );
+    });
+
+    bodySlot.querySelectorAll('[data-toggle-visited]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const item = state.itinerary.find((i) => i.id === btn.dataset.toggleVisited);
+        if (item) {
+          item.visited = !item.visited;
+          item.updatedAt = nowIso();
+          commitState(true);
+          showToast(item.visited ? `已造訪「${item.title}」` : `已取消造訪標記`);
+        }
+      });
+    });
+
+    bodySlot.querySelectorAll('[data-open-itin-detail]').forEach((row) => {
+      row.addEventListener('click', () => {
+        const item = state.itinerary.find((i) => i.id === row.dataset.openItinDetail);
+        if (item) openItineraryDetailDrawer(item);
+      });
+    });
+
+    bodySlot.querySelectorAll('[data-edit-itin]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const item = state.itinerary.find((i) => i.id === btn.dataset.editItin);
+        if (item) openItineraryModal(item);
+      });
+    });
+
+    bindCommonCopyAndMapcode(bodySlot);
+    bindSwipeDeleteHandlers(bodySlot);
+  }
 }
 
 /* ==========================================================================
@@ -1930,6 +2117,9 @@ function buildDynamicForkSvg(plans, activeIdx) {
 function renderPlannerTab() {
   const root = document.getElementById('plannerRoot');
   if (!root) return;
+
+  // 保底快照：保留每個分支「方案膠囊列」原本的橫向捲動位置，點擊後方方案時絕不跳回最左側
+  const hSnap = snapshotHorizontalScrolls(root);
 
   const planner = state.routePlanner || { trunkTitle: 'Day 1 主幹出發', trunkSubtitle: '', branches: [] };
   const activeBranches = (planner.branches || [])
@@ -2083,7 +2273,7 @@ function renderPlannerTab() {
 
             <!-- Scrollable Capsule Bar: Plan A | Plan B | Plan C | ... + 新增方案 -->
             <div class="plan-capsule-bar">
-              <div class="plan-capsule-scroll">
+              <div class="plan-capsule-scroll" data-hscroll-key="planner-branch-${esc(br.id)}">
                 ${capsulesHtml}
               </div>
               <button type="button" class="plan-add-capsule-btn" data-add-plan-branch="${esc(br.id)}">
@@ -2206,12 +2396,10 @@ function renderPlannerTab() {
     </div>
   `;
 
-  // Bind Capsule / Dot / Prev / Next Plan Switches & auto-scroll active capsule into view
-  root.querySelectorAll('.plan-capsule-scroll').forEach((scroller) => {
-    const activePill = scroller.querySelector('.plan-capsule-btn.active');
-    if (activePill) {
-      scroller.scrollLeft = Math.max(0, activePill.offsetLeft - scroller.offsetLeft - 12);
-    }
+  // 同步還原各方案膠囊列的 scrollLeft；僅在目前選中膠囊被邊緣截斷時才平滑微調置中
+  restoreHorizontalScrolls(root, hSnap, {
+    activeSelector: '.plan-capsule-btn.active',
+    adjustActive: true
   });
 
   root.querySelectorAll('[data-pick-plan-branch]').forEach((btn) => {
@@ -4240,7 +4428,9 @@ function renderSakuraTab() {
 
       ${
         ui.sakuraAiStatus
-          ? `<div class="ai-status-box ${ui.sakuraAiLoading ? 'is-loading' : 'is-error'}" style="margin-top:2px;">${esc(ui.sakuraAiStatus)}</div>`
+          ? ui.sakuraAiLoading
+            ? `<div class="ai-status-box is-loading" style="margin-top:2px;">${esc(ui.sakuraAiStatus)}</div>`
+            : `<div style="margin-top:2px;">${renderAiErrorBoxHtml(ui.sakuraAiStatus, ui.sakuraAiErrorDetails)}</div>`
           : ''
       }
 
@@ -4248,8 +4438,13 @@ function renderSakuraTab() {
         aiRes
           ? `
           <div class="sakura-ai-result">
+            ${
+              aiRes.searchUsed === false
+                ? `<div class="ai-tip-banner is-ig" style="font-size:12px;">ℹ️ 目前以免費版 AI 模式評估（未即時聯網），最新花況請點下方日本氣象網站再次確認。</div>`
+                : ''
+            }
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-              <strong style="color:var(--coral-deep);font-size:13.5px;">✨ AI 聯網預報摘要（${esc(aiRes.year || '')}）</strong>
+              <strong style="color:var(--coral-deep);font-size:13.5px;">✨ AI 預報摘要（${esc(aiRes.year || '')}）</strong>
               <span style="font-size:11px;color:var(--text-muted);">更新：${esc(formatShortTime(aiRes.updatedAt))}${aiRes.modelUsed ? ` ・ ${esc(aiRes.modelUsed)}` : ''}</span>
             </div>
             <div class="form-row-2" style="gap:8px;">
@@ -4397,15 +4592,17 @@ function renderSakuraTab() {
     }
 
     ui.sakuraAiLoading = true;
-    ui.sakuraAiStatus = '正在聯網查詢河口湖與富士山最新櫻花開花預報...';
+    ui.sakuraAiStatus = '正在呼叫 Gemini 查詢河口湖與富士山最新櫻花開花預報...';
+    ui.sakuraAiErrorDetails = '';
     renderSakuraTab();
 
     try {
       const result = await fetchSakuraForecastWithGemini({
         apiKey,
         preferredModel: state.integrations?.geminiModel,
-        tripStartDate: state.tripMeta?.startDate || '',
-        tripEndDate: state.tripMeta?.endDate || '',
+        enableSearch: state.integrations?.geminiEnableSearch !== false,
+        tripStartDate: state.tripInfo?.startDate || '',
+        tripEndDate: state.tripInfo?.endDate || '',
         onProgress: (msg) => {
           ui.sakuraAiStatus = msg;
           renderSakuraTab();
@@ -4418,11 +4615,13 @@ function renderSakuraTab() {
       };
       ui.sakuraAiLoading = false;
       ui.sakuraAiStatus = '';
+      ui.sakuraAiErrorDetails = '';
       commitState(true);
-      showToast('🌸 已更新河口湖最新櫻花預報摘要！');
+      showToast(result.searchUsed ? '🌸 已更新河口湖最新聯網櫻花預報！' : '🌸 已以免費版 AI 模式更新河口湖櫻花預估！');
     } catch (err) {
       ui.sakuraAiLoading = false;
       ui.sakuraAiStatus = err?.message || '查詢失敗，請稍後重試';
+      ui.sakuraAiErrorDetails = err?.technicalDetails || '';
       renderSakuraTab();
     }
   });
@@ -5606,15 +5805,20 @@ function openAiPlannerModal({
         };
 
         resultsArea.innerHTML = `
+          ${
+            evalResult.searchUsed === false
+              ? `<div class="ai-tip-banner is-ig">ℹ️ 目前以免費版 AI 模式評估（未即時聯網），營業時間請點下方 Google Maps 按鈕再次確認</div>`
+              : ''
+          }
           <div class="card card-cream" style="padding:12px;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:5px;">
-              <span class="badge badge-sage">✨ 評估完成・${esc(evalResult.modelUsed)}${evalResult.usedFallbackModel ? '（自動備援）' : ''}</span>
+              <span class="badge badge-sage">✨ 評估完成・${esc(evalResult.modelUsed)}${evalResult.usedFallbackModel ? '（自動備援）' : ''}${evalResult.searchUsed === false ? '・免費純模型' : ''}</span>
               <span class="badge badge-coral">${esc(meta.fullLabel)}</span>
             </div>
             <div style="font-size:13px;font-weight:700;color:var(--text-main);">${esc(evalResult.overallSummary)}</div>
             ${
               evalResult.youtubeDegraded
-                ? `<div style="font-size:11.5px;color:var(--text-sub);margin-top:4px;">ℹ️ YouTube 影片已自動降級透過 Google 搜尋查核重點地點。</div>`
+                ? `<div style="font-size:11.5px;color:var(--text-sub);margin-top:4px;">ℹ️ YouTube 影片已自動降級以文字資訊評估重點地點。</div>`
                 : ''
             }
           </div>
@@ -5855,6 +6059,7 @@ function openAiPlannerModal({
           evalResult = await evaluateItineraryWithGemini({
             apiKey,
             preferredModel: state.integrations?.geminiModel || DEFAULT_GEMINI_MODEL,
+            enableSearch: state.integrations?.geminiEnableSearch !== false,
             targetDay: selectedDay,
             targetDateStr: meta.isoDate,
             targetWeekdayLabel: meta.weekdayLabel,
@@ -5871,7 +6076,7 @@ function openAiPlannerModal({
           statusArea.innerHTML = '';
           renderResults();
         } catch (err) {
-          statusArea.innerHTML = `<div class="ai-status-box is-error">${esc(err.message || 'AI 評估發生錯誤')}</div>`;
+          statusArea.innerHTML = renderAiErrorBoxHtml(err.message || 'AI 評估發生錯誤', err.technicalDetails || '');
         } finally {
           isLoading = false;
           runBtn.disabled = false;
@@ -6008,9 +6213,16 @@ function openSettingsModal(focusSection = null) {
           </div>
         </div>
         <div class="form-group">
-          <label class="form-label">Gemini 模型名稱（預設 ${DEFAULT_GEMINI_MODEL}，遇 429/503 自動降級備援）</label>
+          <label class="form-label">Gemini 模型名稱（預設 ${DEFAULT_GEMINI_MODEL}；備援順序：3.8-flash → 3.6-flash → 3.5-flash-lite）</label>
           <input type="text" class="form-control" id="geminiModelInput" value="${esc(integ.geminiModel || DEFAULT_GEMINI_MODEL)}" placeholder="${DEFAULT_GEMINI_MODEL}" />
         </div>
+        <label style="display:flex;align-items:flex-start;gap:9px;background:var(--bg-page);border:1px solid var(--border-soft);border-radius:12px;padding:10px 11px;cursor:pointer;">
+          <input type="checkbox" id="geminiEnableSearchInput" ${integ.geminiEnableSearch !== false ? 'checked' : ''} style="width:17px;height:17px;margin-top:2px;accent-color:var(--coral);flex-shrink:0;" />
+          <span style="font-size:12.2px;line-height:1.5;color:var(--text-main);">
+            <strong>啟用 Google 即時聯網查詢</strong><br>
+            <span style="color:var(--text-sub);">免費版 API Key 通常無聯網額度，未綁卡建議關閉或交由系統遇 429／額度受限時自動降級為純模型評估。</span>
+          </span>
+        </label>
         <button type="submit" class="btn btn-ai-sparkle btn-block">💾 儲存 AI 設定</button>
       </form>
 
@@ -6161,14 +6373,19 @@ function openSettingsModal(focusSection = null) {
         e.preventDefault();
         const apiKey = body.querySelector('#geminiApiKeyInput').value.trim();
         const model = body.querySelector('#geminiModelInput').value.trim() || DEFAULT_GEMINI_MODEL;
+        const enableSearch = body.querySelector('#geminiEnableSearchInput')?.checked !== false;
         state.integrations = saveLocalIntegrations({
           ...(state.integrations || {}),
           geminiApiKey: apiKey,
           geminiModel: model,
+          geminiEnableSearch: enableSearch,
           updatedAt: nowIso()
         });
+        body.querySelector('#geminiModelInput').value = state.integrations.geminiModel;
         commitState(true);
-        showToast(apiKey ? `✨ 已儲存 Gemini AI 設定（模型：${model}）` : '✨ 已更新 AI 設定');
+        showToast(
+          `✨ 已儲存 Gemini AI 設定（${state.integrations.geminiModel}・${enableSearch ? '聯網＋自動降級' : '純模型免費模式'}）`
+        );
       });
 
       body.querySelector('#exportJsonFileBtn').addEventListener('click', () => {

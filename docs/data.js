@@ -9,7 +9,18 @@ export const STORAGE_KEY = 'cremgo_fuji_state_v1';
 export const INTEGRATIONS_STORAGE_KEY = 'cremgo_integrations_v1';
 export const FONT_PREF_KEY = 'cremgo_font_theme_v1';
 export const ITIN_VIEW_KEY = 'cremgo_itin_view_mode_v1';
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+export const GEMINI_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+
+export function normalizeGeminiModelName(model) {
+  const clean = String(model || '').trim();
+  if (!clean) return DEFAULT_GEMINI_MODEL;
+  // 自動遷移已下架的 Gemini 2.0 / 2.5 舊模型至 gemini-3.8-flash
+  if (/^gemini-2(\.0|\.5)?(-|$)/i.test(clean)) {
+    return DEFAULT_GEMINI_MODEL;
+  }
+  return clean;
+}
 
 export const FONT_THEMES = [
   {
@@ -133,6 +144,7 @@ export function createDefaultIntegrations(ts = '') {
     calendarToken: '',
     geminiApiKey: '',
     geminiModel: DEFAULT_GEMINI_MODEL,
+    geminiEnableSearch: true,
     updatedAt: ts || '1970-01-01T00:00:00.000Z'
   };
 }
@@ -142,11 +154,18 @@ export function loadLocalIntegrations() {
     const raw = localStorage.getItem(INTEGRATIONS_STORAGE_KEY);
     if (!raw) return createDefaultIntegrations();
     const parsed = JSON.parse(raw);
-    return {
+    const rawModel = (parsed?.geminiModel || '').trim();
+    const migratedModel = normalizeGeminiModelName(rawModel);
+    const clean = {
       ...createDefaultIntegrations(),
       ...(parsed && typeof parsed === 'object' ? parsed : {}),
-      geminiModel: (parsed?.geminiModel || '').trim() || DEFAULT_GEMINI_MODEL
+      geminiModel: migratedModel,
+      geminiEnableSearch: parsed?.geminiEnableSearch !== false
     };
+    if (rawModel && rawModel !== migratedModel) {
+      localStorage.setItem(INTEGRATIONS_STORAGE_KEY, JSON.stringify(clean));
+    }
+    return clean;
   } catch {
     return createDefaultIntegrations();
   }
@@ -158,7 +177,8 @@ export function saveLocalIntegrations(integrations) {
       calendarUrl: (integrations?.calendarUrl || '').trim(),
       calendarToken: (integrations?.calendarToken || '').trim(),
       geminiApiKey: (integrations?.geminiApiKey || '').trim(),
-      geminiModel: (integrations?.geminiModel || '').trim() || DEFAULT_GEMINI_MODEL,
+      geminiModel: normalizeGeminiModelName(integrations?.geminiModel),
+      geminiEnableSearch: integrations?.geminiEnableSearch !== false,
       updatedAt: integrations?.updatedAt || nowIso()
     };
     localStorage.setItem(INTEGRATIONS_STORAGE_KEY, JSON.stringify(clean));
@@ -2138,7 +2158,8 @@ export function normalizeState(raw) {
     calendarUrl: (chosenInt?.calendarUrl || '').trim(),
     calendarToken: (chosenInt?.calendarToken || '').trim(),
     geminiApiKey: (chosenInt?.geminiApiKey || '').trim(),
-    geminiModel: (chosenInt?.geminiModel || '').trim() || DEFAULT_GEMINI_MODEL,
+    geminiModel: normalizeGeminiModelName(chosenInt?.geminiModel),
+    geminiEnableSearch: chosenInt?.geminiEnableSearch !== false,
     updatedAt: chosenInt?.updatedAt || '1970-01-01T00:00:00.000Z'
   };
 
