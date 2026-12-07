@@ -1154,53 +1154,88 @@ a {
 .fork-path {
   fill: none;
   stroke: #D8CCBC;
-  stroke-width: 3.5;
+  stroke-width: 3;
   stroke-linecap: round;
   stroke-dasharray: 6 6;
   transition: stroke 0.25s, stroke-width 0.25s, opacity 0.25s;
 }
 
-.fork-path.active-a {
-  stroke: var(--coral);
+.fork-path.is-active {
   stroke-width: 5;
   stroke-dasharray: none;
 }
 
-.fork-path.active-b {
-  stroke: var(--sage);
-  stroke-width: 5;
-  stroke-dasharray: none;
-}
-
-.plan-pill-switcher {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+/* Horizontal Scrollable Multi-Plan Capsule Strip (Plan A | B | C | D... + 新增方案) */
+.plan-capsule-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  max-width: 100%;
   margin-bottom: 10px;
 }
 
-.plan-tab-pill {
-  padding: 10px 10px;
-  border-radius: var(--radius-md);
+.plan-capsule-scroll {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow-x: auto;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 2px 4px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.plan-capsule-scroll::-webkit-scrollbar { display: none; }
+
+.plan-capsule-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  min-height: 38px;
+  border-radius: var(--radius-pill);
   border: 2px solid var(--border-soft);
   background: var(--bg-card);
-  text-align: left;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  transition: all 0.18s ease;
+  color: var(--text-sub);
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.16s ease;
 }
 
-.plan-tab-pill.active-a {
-  background: var(--coral-soft);
+.plan-capsule-btn.active {
+  color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(74, 63, 53, 0.16);
+}
+
+.plan-capsule-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.plan-add-capsule-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  min-height: 38px;
+  border-radius: var(--radius-pill);
+  border: 2px dashed var(--border-strong);
+  background: var(--bg-page);
+  color: var(--text-main);
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.15s, background 0.15s;
+}
+.plan-add-capsule-btn:hover {
   border-color: var(--coral);
-  box-shadow: 0 4px 12px rgba(232, 146, 124, 0.22);
-}
-
-.plan-tab-pill.active-b {
-  background: var(--sage-soft);
-  border-color: var(--sage);
-  box-shadow: 0 4px 12px rgba(127, 166, 138, 0.22);
+  background: #FFFFFF;
 }
 
 .plan-swipe-stage {
@@ -1215,7 +1250,6 @@ a {
 
 .plan-swipe-track {
   display: flex;
-  width: 200%;
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
@@ -1225,9 +1259,9 @@ a {
 }
 
 .plan-swipe-slide {
-  width: 50%;
   flex-shrink: 0;
   padding: 2px;
+  box-sizing: border-box;
 }
 
 .plan-detail-card {
@@ -1238,12 +1272,82 @@ a {
   box-shadow: var(--shadow-card);
 }
 
-.plan-detail-card.is-plan-a {
-  border-color: rgba(232, 146, 124, 0.7);
+.plan-pager-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-page);
+  border: 1px solid var(--border-soft);
 }
 
-.plan-detail-card.is-plan-b {
-  border-color: rgba(127, 166, 138, 0.75);
+.plan-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.plan-dot-btn {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: #D8CCBC;
+  transition: all 0.2s ease;
+  padding: 0;
+}
+
+.plan-dot-btn.active {
+  width: 24px;
+}
+
+.plan-page-counter {
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--text-sub);
+  background: var(--bg-card);
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.color-swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.color-swatch-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--border-soft);
+  background: var(--bg-page);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.color-swatch-opt input {
+  display: none;
+}
+
+.color-swatch-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+
+.color-swatch-opt.selected {
+  border-color: var(--text-main);
+  background: #FFFFFF;
 }
 
 .downstream-chain {

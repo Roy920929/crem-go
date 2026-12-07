@@ -4,8 +4,45 @@
  * Supports Offline-First localStorage + Last-Write-Wins (LWW) Cloud Sync
  */
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 export const STORAGE_KEY = 'cremgo_fuji_state_v1';
+
+export const PLAN_COLOR_PALETTE = [
+  { hex: '#E8927C', name: '蜜桃珊瑚' },
+  { hex: '#7FA68A', name: '鼠尾草綠' },
+  { hex: '#D4A359', name: '焦糖琥珀' },
+  { hex: '#6E95AD', name: '富士湖藍' },
+  { hex: '#A882A6', name: '薰衣草紫' },
+  { hex: '#C97B84', name: '乾燥玫瑰' }
+];
+
+/**
+ * 依現有方案自動產生下一個字母代號（Plan A, B, C, D, E... Z, AA...）
+ */
+export function indexToPlanLetter(idx) {
+  let n = idx;
+  let letters = '';
+  do {
+    letters = String.fromCharCode(65 + (n % 26)) + letters;
+    n = Math.floor(n / 26) - 1;
+  } while (n >= 0);
+  return letters;
+}
+
+export function getNextPlanCode(plans = []) {
+  const used = new Set(plans.map((p) => (p.code || '').trim().toUpperCase()));
+  for (let i = 0; i < 100; i++) {
+    const candidate = `Plan ${indexToPlanLetter(i)}`;
+    if (!used.has(candidate.toUpperCase())) return candidate;
+  }
+  return `Plan ${plans.length + 1}`;
+}
+
+export function getSelectedPlan(branch) {
+  const plans = Array.isArray(branch?.plans) ? branch.plans : [];
+  if (plans.length === 0) return null;
+  return plans.find((p) => p.id === branch.selectedPlanId) || plans[0];
+}
 
 export function generateId(prefix = 'id') {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -1186,13 +1223,13 @@ export function createDemoState() {
 }
 
 /**
- * 產生示範「行程預排樹枝圖（Plan A / Plan B）」分支決策資料
+ * 產生示範「行程預排樹枝圖（動態多方案 Plan A / B / C / D...）」分支決策資料
  */
 export function createDemoRoutePlanner(ts = nowIso()) {
   return {
     id: 'planner_main',
     updatedAt: ts,
-    appliedLabel: '晴天絕景 Plan A ＋ Outlet 經典 Plan A',
+    appliedLabel: '富士山晴天絕景 (Plan A) ＋ 御殿場 Outlet 經典 (Plan A)',
     appliedAt: ts,
     trunkTitle: 'Day 1 主幹出發（共用固定路線）',
     trunkSubtitle: '羽田取車 → 海老名 SA 補給 → 西松屋買尿布 → 入住河口湖飯店',
@@ -1201,18 +1238,22 @@ export function createDemoRoutePlanner(ts = nowIso()) {
         id: 'branch_fuji_weather',
         afterDay: 1,
         targetDays: [2, 3],
-        decisionTitle: 'Day 1 結束後・富士山能見度分岔點',
-        decisionSubtitle: '依隔天富士山露臉機率，左右滑動切換「晴天絕景」或「雨天室內」',
-        selectedPlan: 'A',
+        decisionTitle: 'Day 1 結束後・富士山能見度與主題分岔點',
+        decisionSubtitle: '可自由增減 Plan A / B / C / D…，左右手滑或點擊膠囊快速切換',
+        selectedPlanId: 'plan_fuji_a',
         updatedAt: ts,
         deleted: false,
-        plans: {
-          A: {
+        plans: [
+          {
+            id: 'plan_fuji_a',
             code: 'Plan A',
-            name: '☀️ 富士山晴天絕景方案',
+            title: '☀️ 富士山晴天絕景方案',
             badge: '露臉率 ≥ 50% 首選',
+            colorTag: '#E8927C',
+            days: [2, 3],
             downstreamPath: 'Day 2 大石公園＋湯瑪士樂園 → Day 3 富士野生動物園 → 入住御殿場',
             summary: '趁晴天早起順光拍富士山與逆富士，下午玩湯瑪士樂園，Day 3 開車進富士野生動物園看動物。',
+            updatedAt: ts,
             items: [
               {
                 day: 2, time: '09:00', title: '河口湖大石公園（富士山湖景散步＆霜淇淋）', category: '親子景點',
@@ -1265,12 +1306,16 @@ export function createDemoRoutePlanner(ts = nowIso()) {
               }
             ]
           },
-          B: {
+          {
+            id: 'plan_fuji_b',
             code: 'Plan B',
-            name: '🌧️ 雨天／起霧親子室內備案',
+            title: '🌧️ 雨天／起霧親子室內備案',
             badge: '全室內推車免淋雨',
+            colorTag: '#7FA68A',
+            days: [2, 3],
             downstreamPath: 'Day 2 音樂盒之森＋BELL 商場＋飯店泳池 → Day 3 LaLaport 沼津阿卡將 → 御殿場',
             summary: '下雨或大霧看不到富士山時秒切換！全程室內景點、大型商場育嬰室與飯店溫水泳池，爸媽小孩都輕鬆。',
+            updatedAt: ts,
             items: [
               {
                 day: 2, time: '09:30', title: '河口湖音樂盒之森美術館（室內音樂廳＆童話莊園）', category: '親子景點',
@@ -1315,25 +1360,77 @@ export function createDemoRoutePlanner(ts = nowIso()) {
                 tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               }
             ]
+          },
+          {
+            id: 'plan_fuji_c',
+            code: 'Plan C',
+            title: '🐄 朝霧高原牧場＆箱根海賊船慢遊',
+            badge: '大自然放電・避人潮',
+            colorTag: '#D4A359',
+            days: [2, 3],
+            downstreamPath: 'Day 2 朝霧高原馬飼野牧場＋白絲瀑布 → Day 3 箱根蘆之湖海賊船 → 御殿場',
+            summary: '避開熱門遊樂園排隊潮！去朝霧高原超大草皮餵牛羊、吃超濃鮮奶霜淇淋，隔天順遊箱根搭海賊船。',
+            updatedAt: ts,
+            items: [
+              {
+                day: 2, time: '09:30', title: '朝霧高原・馬飼野牧場（餵小羊＆濃郁鮮奶霜淇淋）', category: '親子景點',
+                address: '静岡県富士宮市内野1327-1', mapCode: '161 012 442*71', lat: 35.3519, lng: 138.5892,
+                parking: '免費大型平面停車場',
+                notes: '草皮無敵寬闊看超大富士山！有哺乳室、兒童廁所與超好推車的牧場步道。',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 2, time: '13:30', title: '朝霧高原道之驛（當地鮮奶冰淇淋＆午餐）', category: '親子美食',
+                address: '静岡県富士宮市根原字宝山492-14', mapCode: '161 161 522*14', lat: 35.4178, lng: 138.5877,
+                parking: '道之驛免費平面停車場',
+                notes: '自駕休息超方便，餐廳有兒童椅與超乾淨的多功能尿布台廁所。',
+                tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 2, time: '16:00', title: '回河口湖飯店泡貸切溫泉＆室內泳池', category: '住宿休息',
+                address: '山梨県南都留郡富士河口湖町浅川1165-1', mapCode: '161 302 254*12', lat: 35.5122, lng: 138.7745,
+                parking: '飯店免費停車場',
+                notes: '放電一整天回飯店吃晚餐放鬆！',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 3, time: '10:00', title: '箱根蘆之湖海賊船（桃源台港 ↔ 元箱根港）', category: '親子景點',
+                address: '神奈川県足柄下郡箱根町元箱根164', mapCode: '57 254 441*30', lat: 35.2377, lng: 138.9935,
+                parking: '桃源台港大型停車場',
+                notes: '小朋友看到超帥海賊船會超興奮！船艙內推車可直接推進去。',
+                tags: { nursingRoom: true, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 3, time: '15:30', title: '入住御殿場溫泉渡假飯店（富士景觀房）', category: '住宿休息',
+                address: '静岡県御殿場市深沢1312', mapCode: '50 403 335*44', lat: 35.3075, lng: 138.9612,
+                parking: '飯店免費停車場',
+                notes: '從箱根開過來只要 25 分鐘超順路！',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              }
+            ]
           }
-        }
+        ]
       },
       {
         id: 'branch_final_days',
         afterDay: 3,
         targetDays: [4, 5],
-        decisionTitle: 'Day 3 結束後・採買衝刺 vs 悠閒放電分岔點',
-        decisionSubtitle: '決定後兩天是「御殿場 Outlet 大採買」或「山中湖悠閒放風早到機場」',
-        selectedPlan: 'A',
+        decisionTitle: 'Day 3 結束後・採買衝刺 vs 湖畔慢活分岔點',
+        decisionSubtitle: '決定後兩天要大逛 Outlet、山中湖遊船放風，或溫泉慢旅早返羽田',
+        selectedPlanId: 'plan_end_a',
         updatedAt: ts,
         deleted: false,
-        plans: {
-          A: {
+        plans: [
+          {
+            id: 'plan_end_a',
             code: 'Plan A',
-            name: '🛍️ 御殿場 Outlet＋忍野八海經典線',
+            title: '🛍️ 御殿場 Outlet＋忍野八海經典線',
             badge: '採買＋經典必去',
+            colorTag: '#E8927C',
+            days: [4, 5],
             downstreamPath: 'Day 4 御殿場 Outlet＋山中湖白鳥濱 → Day 5 忍野八海＋足柄 SA → 羽田還車',
             summary: '一早開門逛御殿場 Premium Outlets，傍晚看天鵝夕陽，Day 5 順遊忍野八海再從容返台。',
+            updatedAt: ts,
             items: [
               {
                 day: 4, time: '10:00', title: '御殿場 Premium Outlets（夫妻輪流逛＋兒童遊戲區）', category: '逛街採買',
@@ -1379,12 +1476,16 @@ export function createDemoRoutePlanner(ts = nowIso()) {
               }
             ]
           },
-          B: {
+          {
+            id: 'plan_end_b',
             code: 'Plan B',
-            name: '🦢 山中湖慢活放電＋羽田從容返台線',
+            title: '🦢 山中湖慢活放電＋羽田從容返台線',
             badge: '小孩放電・不趕車',
+            colorTag: '#7FA68A',
+            days: [4, 5],
             downstreamPath: 'Day 4 山中湖白鳥號遊船＋花之都公園 → Day 5 提早還車逛羽田江戶小路',
             summary: '適合小孩體力滿滿或想放慢腳步！搭超可愛白鳥號遊船看富士山，Day 5 睡飽直奔羽田吃飯免塞車。',
+            updatedAt: ts,
             items: [
               {
                 day: 4, time: '10:00', title: '山中湖「白鳥之湖號」觀光遊船', category: '親子景點',
@@ -1422,8 +1523,49 @@ export function createDemoRoutePlanner(ts = nowIso()) {
                 tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               }
             ]
+          },
+          {
+            id: 'plan_end_c',
+            code: 'Plan C',
+            title: '♨️ 橫濱麵包超人博物館＋海港輕鬆返台線',
+            badge: '幼兒必尖叫・順路往羽田',
+            colorTag: '#6E95AD',
+            days: [4, 5],
+            downstreamPath: 'Day 4 御殿場上午小逛 → 開往橫濱港未來 → Day 5 麵包超人博物館 → 羽田 25 分鐘',
+            summary: '提前一天往橫濱移動，減少回程長途拉車壓力！Day 5 上午帶寶寶衝橫濱麵包超人博物館，離羽田只要 25 分鐘。',
+            updatedAt: ts,
+            items: [
+              {
+                day: 4, time: '10:00', title: '御殿場 Premium Outlets 快閃 3 小時採買', category: '逛街採買',
+                address: '静岡県御殿場市深沢1312', mapCode: '50 403 275*17', lat: 35.3073, lng: 138.9628,
+                parking: 'Outlet 免費停車場',
+                notes: '精準採買鎖定品牌與童裝，吃完午餐出發往橫濱！',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 4, time: '15:30', title: '橫濱紅磚倉庫＆港未來海景散步', category: '親子景點',
+                address: '神奈川県横浜市中区新港1-1', mapCode: '8 677 624*41', lat: 35.4526, lng: 139.6429,
+                parking: '周邊大型收費停車場',
+                notes: '海風舒適、推車超好推，商場內有完善育嬰室。',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 5, time: '10:00', title: '橫濱麵包超人兒童博物館（1–4 歲終極天堂）', category: '親子景點',
+                address: '神奈川県横浜市西区みなとみらい6-2-9', mapCode: '8 737 224*55', lat: 35.4646, lng: 139.6279,
+                parking: '地下附設專屬收費停車場',
+                notes: '全室內超強育嬰室＋調乳熱水＋麵包超人烘焙坊，玩完開車 25 分鐘就到羽田還車！',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 5, time: '14:30', title: '加滿油還車 → 羽田 T3 報到搭機', category: '自駕交通',
+                address: '羽田機場第三航廈', mapCode: '3 116 584*55', lat: 35.5446, lng: 139.7671,
+                parking: '還車接駁車直達 T3',
+                notes: '從橫濱開往羽田不塞車超輕鬆！',
+                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              }
+            ]
           }
-        }
+        ]
       }
     ]
   };
@@ -1436,13 +1578,98 @@ export function createEmptyRoutePlanner(ts = nowIso()) {
     appliedLabel: '自訂路線',
     appliedAt: '',
     trunkTitle: 'Day 1 主幹出發',
-    trunkSubtitle: '點擊下方新增分支節點，自由規劃晴天 Plan A 與雨天 Plan B！',
+    trunkSubtitle: '點擊下方新增分支節點，自由建立 Plan A / B / C / D… 多套行程方案！',
     branches: []
   };
 }
 
 /**
- * 將目前預排樹枝圖選中的 Plan A / Plan B 一鍵套用到正式行程
+ * 將舊版 { plans: { A, B }, selectedPlan } 自動轉換為新版動態陣列 plans: [...] + selectedPlanId
+ */
+export function normalizeBranch(br, fallbackTs = nowIso()) {
+  if (!br || typeof br !== 'object') return null;
+  const targetDays = Array.isArray(br.targetDays) && br.targetDays.length > 0
+    ? br.targetDays.map(Number).filter((n) => !Number.isNaN(n))
+    : [Number(br.afterDay || 1) + 1];
+
+  let plansArr = [];
+  if (Array.isArray(br.plans)) {
+    plansArr = br.plans.map((p, idx) => ({
+      id: p.id || generateId('plan'),
+      code: p.code || `Plan ${indexToPlanLetter(idx)}`,
+      title: p.title || p.name || `方案 ${indexToPlanLetter(idx)}`,
+      badge: p.badge || '',
+      colorTag: p.colorTag || PLAN_COLOR_PALETTE[idx % PLAN_COLOR_PALETTE.length].hex,
+      days: Array.isArray(p.days) && p.days.length > 0 ? p.days.map(Number) : [...targetDays],
+      downstreamPath: p.downstreamPath || targetDays.map((d) => `Day ${d}`).join(' → '),
+      summary: p.summary || '',
+      items: Array.isArray(p.items) ? p.items : [],
+      updatedAt: p.updatedAt || br.updatedAt || fallbackTs
+    }));
+  } else if (br.plans && typeof br.plans === 'object') {
+    // Migration from v2 { A: {...}, B: {...} }
+    const keys = Object.keys(br.plans);
+    plansArr = keys.map((k, idx) => {
+      const p = br.plans[k] || {};
+      return {
+        id: p.id || `${br.id || 'br'}_plan_${k.toLowerCase()}`,
+        code: p.code || `Plan ${k}`,
+        title: p.title || p.name || `方案 ${k}`,
+        badge: p.badge || '',
+        colorTag: p.colorTag || PLAN_COLOR_PALETTE[idx % PLAN_COLOR_PALETTE.length].hex,
+        days: [...targetDays],
+        downstreamPath: p.downstreamPath || targetDays.map((d) => `Day ${d}`).join(' → '),
+        summary: p.summary || '',
+        items: Array.isArray(p.items) ? p.items : [],
+        updatedAt: p.updatedAt || br.updatedAt || fallbackTs
+      };
+    });
+  }
+
+  if (plansArr.length === 0) {
+    plansArr = [
+      {
+        id: generateId('plan'),
+        code: 'Plan A',
+        title: '☀️ 預設方案 A',
+        badge: '主路線',
+        colorTag: PLAN_COLOR_PALETTE[0].hex,
+        days: [...targetDays],
+        downstreamPath: targetDays.map((d) => `Day ${d}`).join(' → '),
+        summary: '',
+        items: [],
+        updatedAt: fallbackTs
+      }
+    ];
+  }
+
+  let selectedPlanId = br.selectedPlanId;
+  if (!selectedPlanId && br.selectedPlan) {
+    const legacyKey = String(br.selectedPlan).toUpperCase();
+    const matched = plansArr.find(
+      (p) => p.code.toUpperCase().endsWith(` ${legacyKey}`) || p.id.toUpperCase().endsWith(`_${legacyKey}`)
+    );
+    selectedPlanId = matched ? matched.id : plansArr[0].id;
+  }
+  if (!plansArr.some((p) => p.id === selectedPlanId)) {
+    selectedPlanId = plansArr[0].id;
+  }
+
+  return {
+    id: br.id || generateId('branch'),
+    afterDay: Number(br.afterDay) || 1,
+    targetDays,
+    decisionTitle: br.decisionTitle || `Day ${Number(br.afterDay) || 1} 結束後・路線分岔點`,
+    decisionSubtitle: br.decisionSubtitle || '',
+    selectedPlanId,
+    plans: plansArr,
+    updatedAt: br.updatedAt || fallbackTs,
+    deleted: !!br.deleted
+  };
+}
+
+/**
+ * 將目前預排樹枝圖各分支選中的動態方案（Plan A/B/C/D...）一鍵套用到正式行程
  */
 export function applyRoutePlannerToItinerary(state) {
   const planner = state.routePlanner;
@@ -1460,13 +1687,18 @@ export function applyRoutePlannerToItinerary(state) {
   const labelParts = [];
 
   for (const br of activeBranches) {
-    const planKey = br.selectedPlan === 'B' ? 'B' : 'A';
-    const chosen = br.plans?.[planKey];
+    const chosen = getSelectedPlan(br);
     if (!chosen) continue;
 
-    labelParts.push(`${chosen.name.replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, '').slice(0, 10)} (${chosen.code})`);
+    const cleanTitle = (chosen.title || chosen.code)
+      .replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, '')
+      .slice(0, 10)
+      .replace(/[（(\[「『\-—・：:\s]+$/, '');
+    labelParts.push(`${cleanTitle} (${chosen.code})`);
 
-    const days = Array.isArray(br.targetDays) ? br.targetDays.map(Number) : [];
+    const days = Array.isArray(chosen.days) && chosen.days.length > 0
+      ? chosen.days.map(Number)
+      : (Array.isArray(br.targetDays) ? br.targetDays.map(Number) : []);
     days.forEach((d) => affectedDays.add(d));
 
     const planItems = Array.isArray(chosen.items) ? chosen.items : [];
@@ -1700,9 +1932,17 @@ export function normalizeState(raw) {
   if (!Array.isArray(s.smartPackingDismissed)) s.smartPackingDismissed = [];
   if (typeof s.exchangeRate !== 'number' || Number.isNaN(s.exchangeRate)) s.exchangeRate = 0.215;
 
-  // 升級相容：若舊版資料沒有 routePlanner，自動補入示範預排分支（若是示範資料）或空白預排
+  // 升級相容：若舊版資料沒有 routePlanner，自動補入示範預排分支；若有舊版 {A, B} 物件則無痛轉為動態 plans 陣列
   if (!s.routePlanner || typeof s.routePlanner !== 'object' || !Array.isArray(s.routePlanner.branches)) {
     s.routePlanner = s.isDemo ? createDemoRoutePlanner(s.updatedAt || nowIso()) : createEmptyRoutePlanner(s.updatedAt || nowIso());
+  } else {
+    s.routePlanner = {
+      ...createEmptyRoutePlanner(s.updatedAt || nowIso()),
+      ...s.routePlanner,
+      branches: s.routePlanner.branches
+        .map((b) => normalizeBranch(b, s.updatedAt || nowIso()))
+        .filter(Boolean)
+    };
   }
   return s;
 }

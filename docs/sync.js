@@ -272,7 +272,8 @@ export class CloudSyncManager {
           routePlannerState: {
             appliedLabel: normalized.routePlanner?.appliedLabel || '',
             appliedAt: normalized.routePlanner?.appliedAt || '',
-            selectedPlans: Object.fromEntries(activeBranches.map((b) => [b.id, b.selectedPlan || 'A']))
+            selectedPlanIds: Object.fromEntries(activeBranches.map((b) => [b.id, b.selectedPlanId || ''])),
+            planCounts: Object.fromEntries(activeBranches.map((b) => [b.id, Array.isArray(b.plans) ? b.plans.length : 0]))
           },
           payload: JSON.stringify(normalized)
         },
