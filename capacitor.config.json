@@ -2,7 +2,6 @@
   "appId": "com.crem.go",
   "appName": "CREM Go!",
   "webDir": "docs",
-  "bundledWebRuntime": false,
   "server": {
     "androidScheme": "https",
     "cleartext": false
@@ -10,7 +9,7 @@
   "android": {
     "allowMixedContent": false,
     "backgroundColor": "#FAF6F0",
-    "captureInput": true,
+    "captureInput": false,
     "webContentsDebuggingEnabled": true
   },
   "plugins": {

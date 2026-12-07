@@ -55,19 +55,32 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-html, body {
+html {
   margin: 0;
   padding: 0;
   width: 100%;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background-color: var(--bg-page);
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  max-width: 100%;
+  min-height: 100dvh;
+  overflow-x: clip;
+  overflow-y: visible;
+  touch-action: pan-y;
   background-color: var(--bg-page);
   color: var(--text-main);
   font-family: var(--font-round);
   font-size: 15px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
-  overscroll-behavior-y: none;
 }
 
 button, input, select, textarea {
@@ -291,7 +304,8 @@ a {
   width: 100%;
   max-width: 1360px;
   margin: 0 auto;
-  overflow-x: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
   padding: 14px calc(14px + var(--safe-right)) calc(var(--nav-h) + var(--safe-bottom) + 28px) calc(14px + var(--safe-left));
 }
 

@@ -1358,6 +1358,7 @@ function renderPlannerTab() {
 
     let startX = 0;
     let startY = 0;
+    let startTime = 0;
     let deltaX = 0;
     let isHorizontalSwipe = null;
 
@@ -1367,6 +1368,7 @@ function renderPlannerTab() {
         if (!e.touches || e.touches.length !== 1) return;
         startX = e.touches[0].clientX;
         startY = e.touches[0].clientY;
+        startTime = Date.now();
         deltaX = 0;
         isHorizontalSwipe = null;
         track.classList.add('dragging');
@@ -1380,10 +1382,13 @@ function renderPlannerTab() {
         if (!e.touches || e.touches.length !== 1) return;
         const dx = e.touches[0].clientX - startX;
         const dy = e.touches[0].clientY - startY;
-        if (isHorizontalSwipe === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
-          isHorizontalSwipe = Math.abs(dx) > Math.abs(dy);
+        if (isHorizontalSwipe === null && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+          isHorizontalSwipe = Math.abs(dx) > Math.abs(dy) * 1.15;
         }
         if (!isHorizontalSwipe) return;
+
+        // 僅確認為水平手滑時阻止 WebView 搶走手勢，垂直捲動不受任何阻擋
+        if (e.cancelable) e.preventDefault();
         deltaX = dx;
 
         const curIdx = Number(stage.dataset.activeIdx) || 0;
@@ -1391,13 +1396,12 @@ function renderPlannerTab() {
         const slidePct = 100 / total;
         const basePct = -(curIdx * slidePct);
         const stageW = stage.clientWidth || 320;
-        // 邊界彈性阻力
         const atEdge = (curIdx === 0 && deltaX > 0) || (curIdx === total - 1 && deltaX < 0);
-        const resistance = atEdge ? 0.25 : 0.85;
+        const resistance = atEdge ? 0.25 : 0.88;
         const dragPct = (deltaX / stageW) * slidePct * resistance;
         track.style.transform = `translateX(${basePct + dragPct}%)`;
       },
-      { passive: true }
+      { passive: false }
     );
 
     const endSwipe = () => {
@@ -1406,8 +1410,10 @@ function renderPlannerTab() {
       const total = Math.max(1, Number(stage.dataset.totalPlans) || 1);
       const slidePct = 100 / total;
       const br = (state.routePlanner?.branches || []).find((b) => b.id === branchId && !b.deleted);
+      const elapsed = Date.now() - startTime;
+      const triggered = Math.abs(deltaX) >= 36 || (Math.abs(deltaX) >= 22 && elapsed < 260);
 
-      if (br && isHorizontalSwipe && Math.abs(deltaX) >= 48) {
+      if (br && isHorizontalSwipe && triggered) {
         if (deltaX < 0 && curIdx < total - 1 && br.plans[curIdx + 1]) {
           setBranchPlanById(branchId, br.plans[curIdx + 1].id);
           return;
@@ -4257,7 +4263,25 @@ function renderAll() {
 }
 
 function registerServiceWorker() {
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  if (!('serviceWorker' in navigator)) return;
+
+  // Capacitor 原生 APK 直接讀取本機打包資源，不註冊 SW 並清除舊快取避免卡舊版
+  const isCapacitorNative =
+    typeof window.Capacitor !== 'undefined' &&
+    typeof window.Capacitor.isNativePlatform === 'function' &&
+    window.Capacitor.isNativePlatform();
+
+  if (isCapacitorNative) {
+    navigator.serviceWorker.getRegistrations().then((regs) => {
+      regs.forEach((r) => r.unregister());
+    }).catch(() => {});
+    if ('caches' in window) {
+      caches.keys().then((keys) => keys.forEach((k) => caches.delete(k))).catch(() => {});
+    }
+    return;
+  }
+
+  if (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
     navigator.serviceWorker.register('./sw.js').catch((err) => {
       console.warn('Service Worker 註冊失敗:', err);
     });
