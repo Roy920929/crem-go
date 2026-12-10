@@ -43,6 +43,12 @@
       </button>
 
       <div class="header-actions">
+        <!-- Carol Mode (老婆模式) Toggle -->
+        <button type="button" class="carol-mode-toggle" id="carolModeToggleBtn" aria-pressed="false" title="切換 Carol Mode（極簡單頁時間軸）">
+          <span class="carol-toggle-dot" aria-hidden="true"></span>
+          <span class="carol-toggle-label">Carol Mode</span>
+        </button>
+
         <!-- Global Persistent SOS Emergency Button -->
         <button type="button" class="btn-sos-global" id="globalSosBtn" aria-label="急找育嬰室、熱水、廁所">
           <span class="sos-icon">🆘</span>
@@ -114,6 +120,9 @@
         <div id="sakuraRoot"></div>
       </div>
     </section>
+
+    <!-- Carol Mode (老婆模式): Single-Page Minimalist Timeline -->
+    <section class="carol-mode-shell hidden" id="carolModeRoot" aria-label="Carol Mode 極簡時間軸"></section>
   </main>
 
   <!-- Fixed Bottom 5-Tab Navigation Bar -->

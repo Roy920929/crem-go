@@ -67,6 +67,47 @@ let state = loadLocalState();
 
 const VALID_TABS = ['home', 'itinerary', 'planner', 'map', 'hub'];
 const HUB_SUB_TABS = ['flight-hotel', 'food-shop', 'prepare', 'sakura'];
+const CAROL_MODE_KEY = 'cremgo_carol_mode_v1';
+const HOTEL_PHOTOS_KEY = 'cremgo_hotel_photos_v1';
+
+function loadCarolModeFlag() {
+  try {
+    return localStorage.getItem(CAROL_MODE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveCarolModeFlag(enabled) {
+  try {
+    localStorage.setItem(CAROL_MODE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore
+  }
+}
+
+function loadHotelPhotosMap() {
+  try {
+    const raw = localStorage.getItem(HOTEL_PHOTOS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveHotelPhoto(hotelId, dataUrl) {
+  if (!hotelId || !dataUrl) return false;
+  try {
+    const map = loadHotelPhotosMap();
+    map[hotelId] = dataUrl;
+    localStorage.setItem(HOTEL_PHOTOS_KEY, JSON.stringify(map));
+    return true;
+  } catch {
+    showToast('照片檔案過大無法儲存，請選擇較小的圖片');
+    return false;
+  }
+}
 
 function loadSavedItinViewMode() {
   try {
@@ -96,6 +137,7 @@ function applyFontTheme(themeKey, { save = false } = {}) {
 }
 
 const ui = {
+  carolMode: loadCarolModeFlag(),
   activeTab: 'home',
   activeHubSub: 'flight-hotel',
   selectedDay: 1,
@@ -996,7 +1038,9 @@ function switchTab(tabName, options = {}) {
 function goHome() {
   closeModal();
   closeBigCard();
-  switchTab('home', { scrollTop: true });
+  if (!ui.carolMode) {
+    switchTab('home', { scrollTop: true });
+  }
   document.documentElement.scrollTop = 0;
   document.body.scrollTop = 0;
   try {
@@ -1007,6 +1051,10 @@ function goHome() {
 }
 
 function activateGlobalSos() {
+  if (ui.carolMode) {
+    openCarolSosModal();
+    return;
+  }
   ui.sosMode = true;
   ui.mapCategory = 'all';
   ui.pinDropMode = false;
@@ -1015,6 +1063,450 @@ function activateGlobalSos() {
   renderMapFloatingBar();
   scheduleMapInvalidate(true, 160);
   showToast('🆘 已篩選高亮所有育嬰室、70°C 熱水、尿布台與乾淨廁所據點！');
+}
+
+/* ==========================================================================
+   Carol Mode (老婆模式) — Minimalist Single-Page Timeline & Inline Editing
+   Reads & writes directly to existing state (zero schema changes)
+   ========================================================================== */
+function getDayIsoDateUtc(dayNum) {
+  const start = state.tripInfo?.startDate;
+  if (!start) return '';
+  const d = new Date(`${start}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return '';
+  d.setUTCDate(d.getUTCDate() + (Number(dayNum) - 1));
+  return d.toISOString().slice(0, 10);
+}
+
+function getHotelForDay(dayNum) {
+  const hotels = (state.accommodation || []).filter((h) => !h.deleted);
+  if (hotels.length === 0) return null;
+
+  const dayIso = getDayIsoDateUtc(dayNum);
+
+  // 1) 優先比對 checkIn ~ checkOut 日期區間（含入住當晚，不含退房當日）
+  if (dayIso) {
+    for (const h of hotels) {
+      const inMatch = String(h.checkIn || '').match(/(\d{4}-\d{2}-\d{2})/);
+      const outMatch = String(h.checkOut || '').match(/(\d{4}-\d{2}-\d{2})/);
+      if (inMatch && outMatch) {
+        if (dayIso >= inMatch[1] && dayIso < outMatch[1]) return h;
+      } else if (inMatch && dayIso === inMatch[1]) {
+        return h;
+      }
+    }
+  }
+
+  // 2) 次要比對 nights 文字中的「Day X – Day Y」
+  for (const h of hotels) {
+    const m = String(h.nights || '').match(/Day\s*(\d+)\s*[–\-~至到]\s*(?:Day\s*)?(\d+)/i);
+    if (m) {
+      const startD = Number(m[1]);
+      const endD = Number(m[2]);
+      if (dayNum >= startD && dayNum < endD) return h;
+      if (startD === endD && dayNum === startD) return h;
+    }
+  }
+
+  return null;
+}
+
+function getPlanBHintForDay(dayNum) {
+  const branches = (state.routePlanner?.branches || []).filter(
+    (b) => !b.deleted && Array.isArray(b.plans) && b.plans.length > 1
+  );
+  const br = branches.find(
+    (b) => Array.isArray(b.targetDays) && b.targetDays.map(Number).includes(Number(dayNum))
+  );
+  if (!br) return '';
+
+  const altPlans = br.plans.filter((p) => p.id !== br.selectedPlanId);
+  if (altPlans.length === 0) return '';
+
+  const backup =
+    altPlans.find((p) => /^plan\s*b$/i.test(String(p.code || '').trim())) ||
+    altPlans.find((p) => /雨|備案|室內/.test(`${p.title || ''}${p.badge || ''}`)) ||
+    altPlans[0];
+  if (!backup) return '';
+
+  const cleanTitle = (s) =>
+    String(s || '')
+      .replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, '')
+      .replace(/（[^）]*）/g, '')
+      .replace(/\([^)]*\)/g, '')
+      .trim();
+
+  const dayBackupItems = (backup.items || [])
+    .filter((it) => Number(it.day) === Number(dayNum) && it.title)
+    .map((it) => cleanTitle(it.title))
+    .filter(Boolean);
+
+  if (dayBackupItems.length > 0) {
+    return dayBackupItems.slice(0, 3).join('、');
+  }
+  return cleanTitle(backup.title);
+}
+
+function openCarolSosModal() {
+  const sosPins = (state.mapPins || []).filter((p) => {
+    if (p.deleted) return false;
+    const s = p.sos || {};
+    return s.hasNursingRoom || s.hasHotWater70 || s.hasDiaperTable || s.hasCleanToilet;
+  });
+
+  openModal(
+    '育嬰室 / 70°C 熱水 / 廁所救急',
+    `
+    <div class="carol-sos-list">
+      ${
+        sosPins.length === 0
+          ? `<div style="font-size:14px;color:var(--text-sub);padding:12px 0;">目前尚無育嬰室或廁所資料。</div>`
+          : sosPins
+              .map((pin) => {
+                const s = pin.sos || {};
+                const marks = [
+                  s.hasNursingRoom ? '育嬰室' : '',
+                  s.hasHotWater70 ? '70°C 熱水' : '',
+                  s.hasDiaperTable ? (s.dadCanEnter ? '尿布台（爸爸可進）' : '尿布台') : '',
+                  s.hasCleanToilet ? '乾淨廁所' : ''
+                ]
+                  .filter(Boolean)
+                  .join('・');
+                const detail = s.floorNote || pin.notes || '';
+                return `
+                  <div class="carol-sos-item">
+                    <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:4px;">
+                      <div style="font-size:15px;font-weight:700;color:var(--text-main);">${esc(pin.name)}</div>
+                      <div style="font-size:12px;color:var(--coral-deep);font-weight:600;">${esc(marks)}</div>
+                      ${detail ? `<div style="font-size:12.5px;color:var(--text-sub);line-height:1.5;">${esc(detail)}</div>` : ''}
+                    </div>
+                    <a class="carol-nav-btn" href="${esc(getGoogleMapsUrl(pin))}" target="_blank" rel="noopener">導航</a>
+                  </div>
+                `;
+              })
+              .join('')
+      }
+    </div>
+  `
+  );
+}
+
+function applyCarolModeUI() {
+  const enabled = Boolean(ui.carolMode);
+  document.body.classList.toggle('carol-mode', enabled);
+
+  const toggleBtn = document.getElementById('carolModeToggleBtn');
+  if (toggleBtn) {
+    toggleBtn.classList.toggle('active', enabled);
+    toggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+  }
+
+  const carolRoot = document.getElementById('carolModeRoot');
+  if (carolRoot) {
+    carolRoot.classList.toggle('hidden', !enabled);
+  }
+
+  if (enabled) {
+    renderCarolModeView();
+  } else {
+    renderAll();
+  }
+}
+
+function toggleCarolMode(nextEnabled) {
+  ui.carolMode = Boolean(nextEnabled);
+  saveCarolModeFlag(ui.carolMode);
+  closeModal();
+  closeBigCard();
+  applyCarolModeUI();
+  window.scrollTo(0, 0);
+  showToast(ui.carolMode ? '已切換為 Carol Mode（極簡時間軸）' : '已恢復完整模式');
+}
+
+function renderCarolModeView() {
+  const root = document.getElementById('carolModeRoot');
+  if (!root || !ui.carolMode) return;
+
+  const totalDays = getTripTotalDays();
+  const photosMap = loadHotelPhotosMap();
+
+  const daysHtml = Array.from({ length: totalDays }, (_, idx) => {
+    const dayNum = idx + 1;
+    const dateLabel = formatDayDate(dayNum) || `第 ${dayNum} 天`;
+    const dayItems = (state.itinerary || [])
+      .filter((i) => !i.deleted && Number(i.day) === dayNum)
+      .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+
+    const hotel = getHotelForDay(dayNum);
+    const planBHint = getPlanBHintForDay(dayNum);
+
+    let hotelHtml = '';
+    if (hotel) {
+      const photoSrc = photosMap[hotel.id] || hotel.photo || hotel.photoUrl || '';
+      const hotelNavUrl = getGoogleMapsUrl({ address: hotel.address, name: hotel.jpName || hotel.name });
+      hotelHtml = `
+        <div class="carol-hotel-card" data-carol-hotel-card="${esc(hotel.id)}">
+          <button type="button" class="carol-hotel-photo-btn" data-carol-change-photo="${esc(hotel.id)}" aria-label="更換飯店照片">
+            ${
+              photoSrc
+                ? `<img src="${esc(photoSrc)}" alt="${esc(hotel.name)}" class="carol-hotel-photo-img" />
+                   <span class="carol-hotel-photo-chip">點一下換圖</span>`
+                : `<div class="carol-hotel-photo-placeholder">
+                     <div class="carol-hotel-photo-placeholder-title">${esc(hotel.name)}</div>
+                     <div class="carol-hotel-photo-placeholder-sub">點一下選擇飯店照片</div>
+                   </div>`
+            }
+          </button>
+          <div class="carol-hotel-body">
+            <div class="carol-hotel-top">
+              <div style="min-width:0;flex:1;">
+                <div class="carol-hotel-kicker">今晚住宿</div>
+                <div
+                  class="carol-hotel-name carol-editable"
+                  contenteditable="true"
+                  spellcheck="false"
+                  data-carol-edit-type="hotel"
+                  data-carol-edit-id="${esc(hotel.id)}"
+                  data-carol-edit-field="name"
+                  data-placeholder="飯店名稱"
+                >${esc(hotel.name)}</div>
+              </div>
+              <a class="carol-nav-btn" data-carol-hotel-nav="${esc(hotel.id)}" href="${esc(hotelNavUrl)}" target="_blank" rel="noopener">導航</a>
+            </div>
+            <div
+              class="carol-hotel-addr carol-editable"
+              contenteditable="true"
+              spellcheck="false"
+              data-carol-edit-type="hotel"
+              data-carol-edit-id="${esc(hotel.id)}"
+              data-carol-edit-field="address"
+              data-placeholder="點此填寫飯店地址"
+            >${esc(hotel.address || '')}</div>
+            <div class="carol-hotel-times">
+              <span class="carol-hotel-time-item">
+                <span class="carol-hotel-time-label">入住</span>
+                <span
+                  class="carol-editable"
+                  contenteditable="true"
+                  spellcheck="false"
+                  data-carol-edit-type="hotel"
+                  data-carol-edit-id="${esc(hotel.id)}"
+                  data-carol-edit-field="checkIn"
+                  data-placeholder="15:00"
+                >${esc(hotel.checkIn || '15:00')}</span>
+              </span>
+              <span class="carol-hotel-time-item">
+                <span class="carol-hotel-time-label">退房</span>
+                <span
+                  class="carol-editable"
+                  contenteditable="true"
+                  spellcheck="false"
+                  data-carol-edit-type="hotel"
+                  data-carol-edit-id="${esc(hotel.id)}"
+                  data-carol-edit-field="checkOut"
+                  data-placeholder="10:00"
+                >${esc(hotel.checkOut || '10:00')}</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const itemsHtml =
+      dayItems.length === 0
+        ? `<div class="carol-empty-day">這天尚未安排行程</div>`
+        : `
+          <div class="carol-itin-list">
+            ${dayItems
+              .map((item) => {
+                const navUrl = getGoogleMapsUrl({
+                  lat: item.lat,
+                  lng: item.lng,
+                  address: item.address,
+                  name: item.title
+                });
+                return `
+                  <div class="carol-itin-row" data-carol-itin-row="${esc(item.id)}">
+                    <div
+                      class="carol-itin-time carol-editable"
+                      contenteditable="true"
+                      spellcheck="false"
+                      data-carol-edit-type="itinerary"
+                      data-carol-edit-id="${esc(item.id)}"
+                      data-carol-edit-field="time"
+                      data-placeholder="09:00"
+                    >${esc(item.time || '')}</div>
+                    <div class="carol-itin-main">
+                      <div
+                        class="carol-itin-title carol-editable"
+                        contenteditable="true"
+                        spellcheck="false"
+                        data-carol-edit-type="itinerary"
+                        data-carol-edit-id="${esc(item.id)}"
+                        data-carol-edit-field="title"
+                        data-placeholder="地點名稱"
+                      >${esc(item.title || '')}</div>
+                      <div
+                        class="carol-itin-addr carol-editable"
+                        contenteditable="true"
+                        spellcheck="false"
+                        data-carol-edit-type="itinerary"
+                        data-carol-edit-id="${esc(item.id)}"
+                        data-carol-edit-field="address"
+                        data-placeholder="點此填寫地址"
+                      >${esc(item.address || '')}</div>
+                    </div>
+                    <a class="carol-nav-btn" data-carol-itin-nav="${esc(item.id)}" href="${esc(navUrl)}" target="_blank" rel="noopener">導航</a>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+
+    const backupHtml = planBHint
+      ? `<div class="carol-backup-note"><strong>備案：</strong>下雨改去 ${esc(planBHint)}</div>`
+      : '';
+
+    return `
+      <article class="carol-day-card" data-carol-day="${dayNum}">
+        <header class="carol-day-head">
+          <div class="carol-day-num">Day ${dayNum}</div>
+          <div class="carol-day-date">${esc(dateLabel)}</div>
+        </header>
+        ${hotelHtml}
+        ${itemsHtml}
+        ${backupHtml}
+      </article>
+    `;
+  }).join('');
+
+  root.innerHTML = `
+    <div class="carol-timeline">
+      <div class="carol-intro-bar">
+        <h2 class="carol-intro-title">${esc(state.tripInfo?.title || '日本富士山親子自駕')}</h2>
+        <span class="carol-intro-hint">點文字可直接修改</span>
+      </div>
+      ${daysHtml}
+      <input type="file" accept="image/*" id="carolHotelPhotoInput" class="hidden" />
+    </div>
+  `;
+
+  // 1) Hotel Photo Picker (reuses existing compressImageFileToJpeg logic)
+  let targetPhotoHotelId = '';
+  const photoInput = root.querySelector('#carolHotelPhotoInput');
+
+  root.querySelectorAll('[data-carol-change-photo]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      targetPhotoHotelId = btn.dataset.carolChangePhoto || '';
+      if (photoInput) {
+        photoInput.value = '';
+        photoInput.click();
+      }
+    });
+  });
+
+  photoInput?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !targetPhotoHotelId) return;
+    try {
+      const compressed = await compressImageFileToJpeg(file, 960, 0.78);
+      const dataUrl = `data:${compressed.mimeType || 'image/jpeg'};base64,${compressed.base64}`;
+      if (saveHotelPhoto(targetPhotoHotelId, dataUrl)) {
+        renderCarolModeView();
+        showToast('已更換飯店照片');
+      }
+    } catch (err) {
+      showToast(err?.message || '圖片處理失敗，請換一張照片再試');
+    } finally {
+      photoInput.value = '';
+    }
+  });
+
+  // 2) Spreadsheet-like Inline Editing (contenteditable -> direct write back to state + commitState)
+  root.querySelectorAll('.carol-editable').forEach((el) => {
+    el.dataset.origVal = el.textContent.trim();
+
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        el.blur();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        el.textContent = el.dataset.origVal || '';
+        el.blur();
+      }
+    });
+
+    el.addEventListener('paste', (e) => {
+      e.preventDefault();
+      const text = (e.clipboardData || window.clipboardData)?.getData('text/plain') || '';
+      const clean = text.replace(/\r?\n/g, ' ');
+      if (document.queryCommandSupported?.('insertText')) {
+        document.execCommand('insertText', false, clean);
+      } else {
+        el.textContent = `${el.textContent}${clean}`;
+      }
+    });
+
+    el.addEventListener('blur', () => {
+      const nextVal = el.textContent.replace(/\s+/g, ' ').trim();
+      const origVal = el.dataset.origVal || '';
+      el.textContent = nextVal;
+      if (nextVal === origVal) return;
+
+      const editType = el.dataset.carolEditType;
+      const editId = el.dataset.carolEditId;
+      const field = el.dataset.carolEditField;
+      if (!editType || !editId || !field) return;
+
+      if (editType === 'itinerary') {
+        const item = (state.itinerary || []).find((i) => i.id === editId && !i.deleted);
+        if (!item) return;
+        item[field] = nextVal;
+        item.updatedAt = nowIso();
+        el.dataset.origVal = nextVal;
+        commitState(false);
+
+        const navLink = root.querySelector(`[data-carol-itin-nav="${CSS.escape(editId)}"]`);
+        if (navLink) {
+          navLink.href = getGoogleMapsUrl({
+            lat: item.lat,
+            lng: item.lng,
+            address: item.address,
+            name: item.title
+          });
+        }
+        if (field === 'time') {
+          renderCarolModeView();
+        }
+        showToast('已儲存行程修改');
+      } else if (editType === 'hotel') {
+        const hotel = (state.accommodation || []).find((h) => h.id === editId && !h.deleted);
+        if (!hotel) return;
+        hotel[field] = nextVal;
+        hotel.updatedAt = nowIso();
+        el.dataset.origVal = nextVal;
+        commitState(false);
+
+        // 同一飯店若跨兩晚，同步更新同一畫面上另一張卡片顯示與導航連結
+        root
+          .querySelectorAll(`[data-carol-edit-type="hotel"][data-carol-edit-id="${CSS.escape(editId)}"][data-carol-edit-field="${CSS.escape(field)}"]`)
+          .forEach((mirror) => {
+            if (mirror !== el) {
+              mirror.textContent = nextVal;
+              mirror.dataset.origVal = nextVal;
+            }
+          });
+        const newNavHref = getGoogleMapsUrl({ address: hotel.address, name: hotel.jpName || hotel.name });
+        root.querySelectorAll(`[data-carol-hotel-nav="${CSS.escape(editId)}"]`).forEach((link) => {
+          link.href = newNavHref;
+        });
+        showToast('已儲存住宿修改');
+      }
+    });
+  });
 }
 
 /* ==========================================================================
@@ -6115,6 +6607,17 @@ function openSettingsModal(focusSection = null) {
         </p>
       </div>
 
+      <!-- Carol Mode (老婆模式) Quick Switch -->
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;border:1.5px solid var(--border-soft);border-radius:16px;padding:13px;background:var(--bg-page);">
+        <div style="min-width:0;flex:1;">
+          <div style="font-weight:800;font-size:14.5px;color:var(--text-main);">Carol Mode（老婆模式）</div>
+          <div style="font-size:12px;color:var(--text-sub);margin-top:2px;">隱藏所有分頁與複雜功能，只保留單頁極簡時間軸、飯店大圖與點字即改（保留右上角育嬰室 SOS）</div>
+        </div>
+        <button type="button" class="btn btn-sm ${ui.carolMode ? 'btn-primary' : 'btn-cream'}" id="settingsCarolModeBtn" style="flex-shrink:0;">
+          ${ui.carolMode ? '已開啟' : '開啟'}
+        </button>
+      </div>
+
       <!-- Font Style Switcher (Live Preview + Cloud Sync) -->
       <div id="fontSettingsSection" style="display:flex;flex-direction:column;gap:9px;border:1.5px solid var(--border-soft);border-radius:16px;padding:13px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -6255,6 +6758,11 @@ function openSettingsModal(focusSection = null) {
     </div>
   `,
     (body) => {
+      // Carol Mode Toggle inside Settings
+      body.querySelector('#settingsCarolModeBtn')?.addEventListener('click', () => {
+        toggleCarolMode(!ui.carolMode);
+      });
+
       // Live Font Theme Switcher
       body.querySelectorAll('[data-select-font]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -6474,6 +6982,9 @@ function renderAll() {
   renderFoodShopTab();
   renderPrepareTab();
   renderSakuraTab();
+  if (ui.carolMode) {
+    renderCarolModeView();
+  }
 }
 
 function registerServiceWorker() {
@@ -6516,6 +7027,11 @@ function initApp() {
   // Global SOS Emergency Button
   document.getElementById('globalSosBtn')?.addEventListener('click', activateGlobalSos);
 
+  // Carol Mode (老婆模式) Header Toggle
+  document.getElementById('carolModeToggleBtn')?.addEventListener('click', () => {
+    toggleCarolMode(!ui.carolMode);
+  });
+
   // Settings & Top-Left Brand Logo -> ALWAYS returns to Home & resets scroll to top
   document.getElementById('openSettingsBtn')?.addEventListener('click', () => openSettingsModal());
   document.getElementById('brandLogoHome')?.addEventListener('click', goHome);
@@ -6556,6 +7072,7 @@ function initApp() {
   applyFontTheme(state.preferences?.fontTheme || 'jp-minimal', { save: false });
   renderAll();
   switchTab('home', { scrollTop: false });
+  applyCarolModeUI();
   registerServiceWorker();
   syncManager.initIfConfigured();
   loadWeather(ui.selectedWeatherSpot, false);
