@@ -5,6 +5,7 @@
 
 import {
   AIRPORT_ROUTES,
+  DAY_TRANSPORT_LABELS,
   DEFAULT_GEMINI_MODEL,
   DRIVING_AND_FAMILY_TIPS,
   FAMILY_TAGS,
@@ -142,7 +143,7 @@ const ui = {
   activeHubSub: 'flight-hotel',
   selectedDay: 1,
   itineraryViewMode: loadSavedItinViewMode(), // 'compact' (大表・預設) | 'detail' (細項)
-  selectedWeatherSpot: 'kawaguchiko',
+  selectedWeatherSpot: 'fujigane',
   weatherData: null,
   weatherLoading: false,
   weatherError: null,
@@ -1111,6 +1112,12 @@ function getHotelForDay(dayNum) {
   return null;
 }
 
+function getDayTransportMeta(dayNum) {
+  const modeKey = state.tripInfo?.dayTransportModes?.[dayNum] || 'drive';
+  const def = DAY_TRANSPORT_LABELS[modeKey] || DAY_TRANSPORT_LABELS.drive;
+  return { key: modeKey, ...def };
+}
+
 function getPlanBHintForDay(dayNum) {
   const branches = (state.routePlanner?.branches || []).filter(
     (b) => !b.deleted && Array.isArray(b.plans) && b.plans.length > 1
@@ -1125,7 +1132,7 @@ function getPlanBHintForDay(dayNum) {
 
   const backup =
     altPlans.find((p) => /^plan\s*b$/i.test(String(p.code || '').trim())) ||
-    altPlans.find((p) => /雨|備案|室內/.test(`${p.title || ''}${p.badge || ''}`)) ||
+    altPlans.find((p) => /雨|備案|室內|櫻/.test(`${p.title || ''}${p.badge || ''}`)) ||
     altPlans[0];
   if (!backup) return '';
 
@@ -1142,7 +1149,9 @@ function getPlanBHintForDay(dayNum) {
     .filter(Boolean);
 
   if (dayBackupItems.length > 0) {
-    return dayBackupItems.slice(0, 3).join('、');
+    const joined = dayBackupItems.slice(0, 3).join('、');
+    if (backup.badge) return `${backup.badge}改去 ${joined}`;
+    return `改去 ${joined}`;
   }
   return cleanTitle(backup.title);
 }
@@ -1239,6 +1248,7 @@ function renderCarolModeView() {
 
     const hotel = getHotelForDay(dayNum);
     const planBHint = getPlanBHintForDay(dayNum);
+    const transport = getDayTransportMeta(dayNum);
 
     let hotelHtml = '';
     if (hotel) {
@@ -1273,6 +1283,7 @@ function renderCarolModeView() {
               </div>
               <a class="carol-nav-btn" data-carol-hotel-nav="${esc(hotel.id)}" href="${esc(hotelNavUrl)}" target="_blank" rel="noopener">導航</a>
             </div>
+            ${hotel.stayHint ? `<div class="carol-hotel-hint">${esc(hotel.stayHint)}</div>` : ''}
             <div
               class="carol-hotel-addr carol-editable"
               contenteditable="true"
@@ -1356,6 +1367,7 @@ function renderCarolModeView() {
                         data-carol-edit-field="address"
                         data-placeholder="點此填寫地址"
                       >${esc(item.address || '')}</div>
+                      ${item.carolTip ? `<div class="carol-itin-tip">${esc(item.carolTip)}</div>` : ''}
                     </div>
                     <a class="carol-nav-btn" data-carol-itin-nav="${esc(item.id)}" href="${esc(navUrl)}" target="_blank" rel="noopener">導航</a>
                   </div>
@@ -1366,14 +1378,17 @@ function renderCarolModeView() {
         `;
 
     const backupHtml = planBHint
-      ? `<div class="carol-backup-note"><strong>備案：</strong>下雨改去 ${esc(planBHint)}</div>`
+      ? `<div class="carol-backup-note"><strong>備案：</strong>${esc(planBHint)}</div>`
       : '';
 
     return `
       <article class="carol-day-card" data-carol-day="${dayNum}">
         <header class="carol-day-head">
           <div class="carol-day-num">Day ${dayNum}</div>
-          <div class="carol-day-date">${esc(dateLabel)}</div>
+          <div class="carol-day-head-right">
+            <span class="carol-day-mode">${esc(transport.label)}</span>
+            <div class="carol-day-date">${esc(dateLabel)}</div>
+          </div>
         </header>
         ${hotelHtml}
         ${itemsHtml}
@@ -1572,6 +1587,40 @@ function getPreTripAlerts() {
     });
   }
 
+  // 橫濱 → 成田日本送機包車尚未預約
+  const jc = state.tripInfo?.japanCharter;
+  if (jc && jc.date && !jc.booked) {
+    const jd = daysUntil(jc.deadlineDate);
+    let badge = '待預訂';
+    if (jd !== null) badge = jd < 0 ? `已過建議預訂日` : jd === 0 ? '今天截止' : `剩 ${jd} 天前訂`;
+    alerts.push({
+      id: 'alert_japan_charter',
+      icon: '🚐',
+      text: `3/27 橫濱 → 成田包車送機尚未預約（需 Hiace＋2 張汽座，建議 ${jc.deadlineDate || '出發前 1–2 個月'} 預訂）`,
+      badge,
+      targetTab: 'flight-hotel',
+      scrollId: 'japanCharterSection'
+    });
+  }
+
+  // 搶票紅燈待辦（例如 2027-02-25 10:00 JST 麵包超人博物館開賣）
+  const urgentTodos = (state.preTripTodos || []).filter((t) => !t.deleted && !t.done && t.urgent);
+  for (const td of urgentTodos) {
+    const tdDays = daysUntil(td.dueDate);
+    let badge = td.dueDate || '重要搶票';
+    if (tdDays !== null && tdDays >= 0) {
+      badge = tdDays === 0 ? '今天開搶！' : `倒數 ${tdDays} 天`;
+    }
+    alerts.push({
+      id: `alert_todo_${td.id}`,
+      icon: '🎟️',
+      text: td.title,
+      badge,
+      targetTab: 'home',
+      scrollId: 'preTripTimelineCard'
+    });
+  }
+
   // 飯店免費取消截止日提醒
   const activeHotels = (state.accommodation || []).filter((h) => !h.deleted);
   for (const h of activeHotels) {
@@ -1764,11 +1813,66 @@ function renderHomeTab() {
       </div>
 
       <button type="button" class="btn btn-cream btn-block" id="homeSakuraQuickBtn" style="margin-top:9px;justify-content:space-between;padding:9px 13px;border-radius:14px;">
-        <span style="font-weight:600;">🌸 四月河口湖櫻花情報（6 大預測站＋AI 查詢）</span>
+        <span style="font-weight:600;">🌸 3 月下旬櫻花情報（南足柄早櫻・橫濱・御殿場）</span>
         <span style="color:var(--coral-deep);font-size:12.5px;">前往 →</span>
       </button>
     </div>
   `;
+
+  // Pre-Trip Action & Ticket Countdown Timeline Card
+  const activeTodos = (state.preTripTodos || []).filter((t) => !t.deleted);
+  const doneTodoCnt = activeTodos.filter((t) => t.done).length;
+  const preTripTimelineHtml =
+    activeTodos.length > 0
+      ? `
+    <div class="card" id="preTripTimelineCard">
+      <div class="card-header" style="margin-bottom:10px;">
+        <div>
+          <h3 class="card-title">🎟️ 行前搶票與確認時間軸</h3>
+          <p class="card-subtitle">依建議時間排序・支援勾選同步與一鍵加入 Google 日曆提醒</p>
+        </div>
+        <span class="badge ${doneTodoCnt === activeTodos.length ? 'badge-sage' : 'badge-coral'}">${doneTodoCnt} / ${activeTodos.length}</span>
+      </div>
+      <div class="todo-timeline-list">
+        ${activeTodos
+          .map((td) => {
+            const dLeft = daysUntil(td.dueDate);
+            const dueBadge = td.dueDate
+              ? dLeft !== null && dLeft >= 0
+                ? `${td.dueDate}（倒數 ${dLeft} 天）`
+                : td.dueDate
+              : '';
+            const calLink = td.dueDate
+              ? buildManualGoogleCalendarUrl({
+                  title: `CREM Go! ${td.title}`,
+                  date: td.dueDate,
+                  description: td.note || ''
+                })
+              : '';
+            return `
+              <div class="todo-row ${td.urgent && !td.done ? 'is-urgent' : ''} ${td.done ? 'is-done' : ''}">
+                <button type="button" class="itin-compact-check ${td.done ? 'checked' : ''}" data-toggle-todo="${esc(td.id)}" style="margin-top:2px;" title="標記完成">✓</button>
+                <div style="min-width:0;flex:1;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px;">
+                    <span class="badge ${td.urgent && !td.done ? 'badge-alert' : 'badge-cream'}" style="font-size:10.5px;">${esc(td.stage || '待辦')}</span>
+                    ${dueBadge ? `<span style="font-size:11px;color:${td.urgent && !td.done ? 'var(--alert-deep)' : 'var(--text-sub)'};font-weight:700;">${esc(dueBadge)}</span>` : ''}
+                  </div>
+                  <div class="todo-title">${esc(td.title)}</div>
+                  ${td.note ? `<div class="todo-note">${esc(td.note)}</div>` : ''}
+                </div>
+                ${
+                  calLink
+                    ? `<a class="btn btn-xs btn-outline" href="${esc(calLink)}" target="_blank" rel="noopener" style="flex-shrink:0;">📅 加日曆</a>`
+                    : ''
+                }
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    </div>
+  `
+      : '';
 
   // Weather Widget HTML
   const spotPills = FUJI_SPOTS.map(
@@ -1941,16 +2045,17 @@ function renderHomeTab() {
       <div class="fold-col">
         ${alertHtml}
         ${todayPreviewHtml}
+        ${preTripTimelineHtml}
         ${quickHubHtml}
       </div>
 
       <div class="fold-col">
-        <!-- Live Mt. Fuji Weather Card -->
+        <!-- Live Mt. Fuji & Yokohama Weather Card -->
         <div class="card">
           <div class="card-header" style="margin-bottom:8px;">
             <div>
-              <h3 class="card-title">🌤️ 富士山即時天氣＆穿衣建議</h3>
-              <p class="card-subtitle">Open-Meteo 7 天預報・自動推算露臉機率</p>
+              <h3 class="card-title">🌤️ 沿線即時天氣＆雙寶穿衣建議</h3>
+              <p class="card-subtitle">富士ヶ嶺・山中湖・御殿場・南足柄・橫濱・幕張（Open-Meteo）</p>
             </div>
             <button type="button" class="btn btn-xs btn-cream" id="refreshWeatherBtn">🔄 更新</button>
           </div>
@@ -1984,6 +2089,18 @@ function renderHomeTab() {
   root.querySelector('#homeSosQuickBtn')?.addEventListener('click', () => activateGlobalSos());
   root.querySelector('#homePlannerQuickBtn')?.addEventListener('click', () => switchTab('planner'));
   root.querySelector('#homeSakuraQuickBtn')?.addEventListener('click', () => switchTab('hub', { hubSub: 'sakura' }));
+
+  root.querySelectorAll('[data-toggle-todo]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const td = (state.preTripTodos || []).find((x) => x.id === btn.dataset.toggleTodo);
+      if (td) {
+        td.done = !td.done;
+        td.updatedAt = nowIso();
+        commitState(true);
+        showToast(td.done ? '✅ 已完成此行前項目' : '已重新標記為待辦');
+      }
+    });
+  });
 
   root.querySelectorAll('[data-jump-tab]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -2044,6 +2161,7 @@ function openItineraryDetailDrawer(item) {
   if (!item) return;
   const activeTags = FAMILY_TAGS.filter((t) => item.tags?.[t.key]);
   const alertLvl = getItemBusinessAlertLevel(item);
+  const transport = getDayTransportMeta(item.day);
   const hasHoursInfo = Boolean(item.businessHours || item.closedDays || item.lastOrderOrEntry || item.reservationRequired || item.statusReason);
 
   openModal(
@@ -2053,6 +2171,7 @@ function openItineraryDetailDrawer(item) {
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
           <span class="badge badge-coral">Day ${item.day}・${esc(formatDayDate(item.day) || '')}</span>
+          <span class="badge ${transport.badgeClass}">${transport.icon} ${esc(transport.label)}</span>
           <span class="badge badge-cream">${esc(item.category || '行程')}</span>
           ${item.visited ? `<span class="badge badge-sage">已造訪</span>` : ''}
         </div>
@@ -2080,12 +2199,16 @@ function openItineraryDetailDrawer(item) {
         <div class="detail-drawer-label">地址與導航</div>
         <div>${esc(item.address || '尚未填寫地址')}</div>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px;">
-          <div class="mapcode-box" style="padding:4px 9px;">
-            <span class="mapcode-label">MapCode</span>
-            <span class="mapcode-val" style="font-size:15px;">${esc(item.mapCode || '未設定')}</span>
-            ${item.mapCode ? `<button type="button" class="btn btn-xs btn-primary" id="drawerCopyMcBtn">複製</button>` : ''}
-          </div>
-          <a class="btn btn-xs btn-sage" href="${esc(getGoogleMapsUrl(item))}" target="_blank" rel="noopener">Google Maps 導航</a>
+          ${
+            transport.showMapCode
+              ? `<div class="mapcode-box" style="padding:4px 9px;">
+                  <span class="mapcode-label">MapCode</span>
+                  <span class="mapcode-val" style="font-size:15px;">${esc(item.mapCode || '未設定')}</span>
+                  ${item.mapCode ? `<button type="button" class="btn btn-xs btn-primary" id="drawerCopyMcBtn">複製</button>` : ''}
+                </div>`
+              : ''
+          }
+          <a class="btn btn-xs btn-sage" href="${esc(getGoogleMapsUrl({ ...item, name: item.title }))}" target="_blank" rel="noopener">Google Maps 導航</a>
         </div>
       </div>
 
@@ -2093,8 +2216,8 @@ function openItineraryDetailDrawer(item) {
         item.parking || activeTags.length > 0
           ? `
         <div class="detail-drawer-kv">
-          <div class="detail-drawer-label">停車與親子設施</div>
-          ${item.parking ? `<div>停車：${esc(item.parking)}</div>` : ''}
+          <div class="detail-drawer-label">${transport.showMapCode ? '停車與親子設施' : '移動交通與親子設施'}</div>
+          ${item.parking ? `<div>${transport.showMapCode ? '停車' : '交通'}：${esc(item.parking)}</div>` : ''}
           ${
             activeTags.length > 0
               ? `<div class="pill-row" style="margin-top:4px;">${activeTags.map((t) => `<span class="badge badge-sage">${t.icon} ${t.label}</span>`).join('')}</div>`
@@ -2162,6 +2285,7 @@ function renderItineraryTab() {
 
   const visitedCount = dayItems.filter((i) => i.visited).length;
   const isCompact = ui.itineraryViewMode !== 'detail';
+  const dayTransport = getDayTransportMeta(ui.selectedDay);
 
   // Active branches for instant route switching directly on Itinerary page
   const activeBranches = (state.routePlanner?.branches || [])
@@ -2283,7 +2407,7 @@ function renderItineraryTab() {
               <h4 class="itin-title">${esc(item.title)}</h4>
               ${item.businessHours || item.closedDays ? `<div style="font-size:12.2px;color:var(--amber-text);margin-bottom:5px;">營業：${esc(item.businessHours || '—')}｜公休：${esc(item.closedDays || '—')}</div>` : ''}
               ${item.address ? `<div style="font-size:12.5px;color:var(--text-sub);margin-bottom:5px;">${esc(item.address)}</div>` : ''}
-              ${item.parking ? `<div style="font-size:12.5px;color:var(--text-main);margin-bottom:5px;">停車：${esc(item.parking)}</div>` : ''}
+              ${item.parking ? `<div style="font-size:12.5px;color:var(--text-main);margin-bottom:5px;">${dayTransport.showMapCode ? '停車' : '交通'}：${esc(item.parking)}</div>` : ''}
               ${item.notes ? `<p style="margin:0 0 8px;font-size:12.8px;color:var(--text-sub);">${esc(item.notes)}</p>` : ''}
 
               ${
@@ -2295,18 +2419,22 @@ function renderItineraryTab() {
               }
 
               <div class="itin-actions">
-                <div class="mapcode-box">
-                  <span class="mapcode-label">MapCode</span>
-                  <span class="mapcode-val">${esc(item.mapCode || '未設定')}</span>
-                  ${
-                    item.mapCode
-                      ? `<button type="button" class="btn btn-xs btn-primary" data-copy="${esc(item.mapCode)}" data-copy-label="MapCode">複製</button>`
-                      : ''
-                  }
-                  <button type="button" class="btn btn-xs btn-ghost" data-quick-mapcode="itinerary" data-item-id="${esc(item.id)}" title="校正編輯 MapCode">編輯</button>
-                </div>
+                ${
+                  dayTransport.showMapCode
+                    ? `<div class="mapcode-box">
+                        <span class="mapcode-label">MapCode</span>
+                        <span class="mapcode-val">${esc(item.mapCode || '未設定')}</span>
+                        ${
+                          item.mapCode
+                            ? `<button type="button" class="btn btn-xs btn-primary" data-copy="${esc(item.mapCode)}" data-copy-label="MapCode">複製</button>`
+                            : ''
+                        }
+                        <button type="button" class="btn btn-xs btn-ghost" data-quick-mapcode="itinerary" data-item-id="${esc(item.id)}" title="校正編輯 MapCode">編輯</button>
+                      </div>`
+                    : ''
+                }
 
-                <a class="btn btn-xs btn-sage" href="${esc(getGoogleMapsUrl(item))}" target="_blank" rel="noopener">Google 導航</a>
+                <a class="btn btn-xs btn-sage" href="${esc(getGoogleMapsUrl({ ...item, name: item.title }))}" target="_blank" rel="noopener">Google 導航</a>
                 <button type="button" class="btn btn-xs btn-cream" data-edit-itin="${esc(item.id)}">編輯</button>
                 <span class="swipe-del-hint-tag" style="margin-left:auto;">← 左滑刪除</span>
               </div>
@@ -2480,11 +2608,14 @@ function renderItineraryTab() {
     });
   }
 
-  // 5) 局部更新當日統計列
+  // 5) 局部更新當日統計列（含當日移動方式：自駕 / 橫濱電車計程車 / 包車送機）
   const metaRow = root.querySelector('#itinMetaRow');
   if (metaRow) {
     metaRow.innerHTML = `
-      <span>Day ${ui.selectedDay}・${esc(formatDayDate(ui.selectedDay) || '')}</span>
+      <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <span>Day ${ui.selectedDay}・${esc(formatDayDate(ui.selectedDay) || '')}</span>
+        <span class="badge ${dayTransport.badgeClass}" style="font-size:11px;">${dayTransport.icon} ${esc(dayTransport.label)}</span>
+      </span>
       <span>已造訪 <strong>${visitedCount} / ${dayItems.length}</strong> 站</span>
     `;
   }
@@ -3998,7 +4129,7 @@ function renderFlightHotelTab() {
         <div class="card" id="airportTransferSection">
           <div class="card-header">
             <div>
-              <h3 class="card-title">🚗 機場接送預約與提醒管家</h3>
+              <h3 class="card-title">🚗 台灣機場接送預約管家</h3>
               <p class="card-subtitle">未預約會自動顯示於「主頁」頂部提醒橫幅，並可自動同步至 Google 日曆</p>
             </div>
           </div>
@@ -4007,6 +4138,61 @@ function renderFlightHotelTab() {
             ${renderTransferCard('return', '回程接送（機場 → 台灣住家）', tr.return)}
           </div>
         </div>
+
+        <!-- 5. Japan Local Charter Manager (Yokohama -> Narita Day 8) -->
+        ${(() => {
+          const jc = info.japanCharter || {};
+          const jDays = daysUntil(jc.deadlineDate);
+          let jBadge = jc.booked ? '✅ 已完成預訂' : '⚠️ 建議出發前 1–2 個月預訂';
+          let jClass = jc.booked ? 'badge-sage' : 'badge-alert';
+          if (!jc.booked && jDays !== null) {
+            jBadge = jDays < 0 ? '已過建議預訂日' : jDays === 0 ? '今天建議預訂' : `建議預訂倒數 ${jDays} 天`;
+          }
+          return `
+            <div class="card" id="japanCharterSection">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">🚐 日本當地送機包車管家（橫濱 → 成田）</h3>
+                  <p class="card-subtitle">橫濱 3 晚不開車・Day 8 退房專車直達成田機場（Hiace＋雙汽座）</p>
+                </div>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="toggleJapanCharterChk" ${jc.booked ? 'checked' : ''} />
+                  <span>${jc.booked ? '已預訂' : '待預訂'}</span>
+                </label>
+              </div>
+              <div style="margin-bottom:10px;">
+                <span class="badge ${jClass}">${jBadge}</span>
+                ${jc.date ? `<span class="badge badge-cream" style="margin-left:6px;">${esc(jc.date)} ${esc(jc.pickupTime || '09:30')} 出發</span>` : ''}
+              </div>
+              <div class="info-grid-2">
+                <div class="info-kv">
+                  <div class="info-kv-label">上車地點</div>
+                  <div class="info-kv-value" style="font-size:12.5px;">${esc(jc.pickupLocation || 'OMO5 横浜馬車道')}</div>
+                </div>
+                <div class="info-kv">
+                  <div class="info-kv-label">目的地＆車程</div>
+                  <div class="info-kv-value" style="font-size:12.5px;">${esc(jc.dropoffLocation || '成田機場 NRT')}<br>${esc(jc.duration || '約 90–120 分')}</div>
+                </div>
+                <div class="info-kv">
+                  <div class="info-kv-label">預算行情</div>
+                  <div class="info-kv-value" style="font-size:12.5px;">${esc(jc.estimatedCost || '約 ¥23,000–32,000 起')}</div>
+                </div>
+                <div class="info-kv">
+                  <div class="info-kv-label">車型與汽座需求</div>
+                  <div class="info-kv-value" style="font-size:12.5px;">${esc(jc.vehicleNote || 'Hiace＋2 張兒童座椅')}</div>
+                </div>
+              </div>
+              ${
+                jc.driverName || jc.driverPhone || jc.plateNo
+                  ? `<div style="font-size:12.5px;font-weight:700;margin-top:8px;">🚘 司機：${esc(jc.driverName)}｜${esc(jc.driverPhone)}｜車牌 ${esc(jc.plateNo)}</div>`
+                  : `<div style="font-size:12px;color:var(--text-muted);margin-top:8px;">尚未填入司機與車牌資訊（預訂後可點編輯補填）</div>`
+              }
+              <div style="margin-top:10px;">
+                <button type="button" class="btn btn-xs btn-outline" id="editJapanCharterBtn">✏️ 編輯橫濱→成田包車資訊</button>
+              </div>
+            </div>
+          `;
+        })()}
       </div>
 
       <!-- RIGHT COLUMN: Accommodations Manager -->
@@ -4050,6 +4236,7 @@ function renderFlightHotelTab() {
                     <span class="badge badge-coral">${esc(h.nights || '住宿')}</span>
                     <h4 style="margin:6px 0 2px;font-size:17px;font-weight:900;">${esc(h.name)}</h4>
                     ${h.jpName ? `<div style="font-size:12.5px;color:var(--text-sub);">${esc(h.jpName)}</div>` : ''}
+                    ${h.stayHint ? `<div style="font-size:12px;color:var(--sage-deep);margin-top:4px;font-weight:600;">💡 ${esc(h.stayHint)}</div>` : ''}
                   </div>
                   <div style="display:flex;gap:6px;align-items:center;">
                     <span class="swipe-del-hint-tag">← 左滑刪除</span>
@@ -4200,6 +4387,16 @@ function renderFlightHotelTab() {
   root.querySelectorAll('[data-edit-transfer]').forEach((btn) => {
     btn.addEventListener('click', () => openTransferModal(btn.dataset.editTransfer));
   });
+
+  root.querySelector('#toggleJapanCharterChk')?.addEventListener('change', (e) => {
+    if (!state.tripInfo.japanCharter) state.tripInfo.japanCharter = {};
+    state.tripInfo.japanCharter.booked = e.target.checked;
+    state.tripInfo.japanCharter.updatedAt = nowIso();
+    commitState(true);
+    showToast(e.target.checked ? '✅ 已標記橫濱→成田包車「已預訂」' : '⏰ 已標記為待預訂');
+  });
+
+  root.querySelector('#editJapanCharterBtn')?.addEventListener('click', () => openJapanCharterModal());
 
   root.querySelector('#addHotelBtn')?.addEventListener('click', () => openHotelModal(null));
 
@@ -4374,7 +4571,7 @@ function renderFoodShopTab() {
                       <button type="button" class="heart-btn" data-fav-rest="${esc(r.id)}" title="愛心收藏">${r.favorite ? '❤️' : '🤍'}</button>
                     </div>
                     <div class="pill-row" style="margin:7px 0;">
-                      ${(r.tags || []).map((t) => `<span class="badge badge-sage">✓ ${esc(t)}</span>`).join('')}
+                      ${(Array.isArray(r.tags) ? r.tags : []).map((t) => `<span class="badge badge-sage">✓ ${esc(t)}</span>`).join('')}
                     </div>
                     <div style="font-size:12.8px;margin-bottom:4px;"><strong>🌟 推薦必點：</strong>${esc(r.mustOrder || '—')}</div>
                     <div style="font-size:12.5px;color:var(--text-sub);margin-bottom:9px;"><strong>⏱️ 避排隊撇步：</strong>${esc(r.queueTip || '—')}</div>
@@ -4895,21 +5092,21 @@ function renderSakuraTab() {
   };
 
   root.innerHTML = `
-    <!-- 四月河口湖花期重點提示 & AI 即時預報 -->
+    <!-- 3 月下旬賞櫻重點提示 & AI 即時預報 -->
     <div class="sakura-season-banner">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;">
         <div>
-          <div style="font-size:15.5px;font-weight:700;color:var(--text-main);">🌸 四月富士山・河口湖櫻花情報</div>
+          <div style="font-size:15.5px;font-weight:700;color:var(--text-main);">🌸 3 月下旬櫻花情報（南足柄早櫻・橫濱・御殿場）</div>
           <div style="font-size:12.8px;color:var(--text-sub);margin-top:3px;line-height:1.6;">
-            河口湖海拔約 830m，常見開花期為 <strong style="color:var(--coral-deep);">4 月上旬 ～ 4 月中旬</strong>（較東京市區晚約 10–14 天）。建議出發前 2 週起交叉比對氣象預測與網友即時照片。
+            鎖定本趟 3/20–3/27 三大花區：<strong style="color:var(--coral-deep);">3/21 南足柄春めき早櫻</strong>（條件式繞行）、<strong style="color:var(--coral-deep);">3/24 & 3/26 橫濱根岸森林公園＋新港パーク摩天輪櫻花</strong>（主場），以及花期偏早時可加碼 <strong style="color:var(--coral-deep);">御殿場秩父宮枝垂櫻</strong>。
           </div>
         </div>
-        <span class="badge badge-coral">河口湖 4 月花期</span>
+        <span class="badge badge-coral">3 月下旬三區追蹤</span>
       </div>
 
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px;">
         <button type="button" class="btn btn-ai-sparkle btn-sm" id="sakuraAiFetchBtn" ${ui.sakuraAiLoading ? 'disabled' : ''}>
-          ${ui.sakuraAiLoading ? '⏳ 聯網查詢中...' : '✨ AI 聯網查河口湖最新櫻花預報'}
+          ${ui.sakuraAiLoading ? '⏳ 查詢中...' : '✨ AI 查詢 3 月下旬南足柄／橫濱櫻花預報'}
         </button>
         ${
           !hasGeminiKey
@@ -5678,6 +5875,61 @@ function openFlightsModal() {
         commitState(true);
         closeModal();
         showToast('✅ 已更新去回程航班資訊');
+      });
+    }
+  );
+}
+
+function openJapanCharterModal() {
+  const jc = state.tripInfo.japanCharter || {};
+  openModal(
+    '🚐 編輯日本送機包車（橫濱 → 成田）',
+    `
+    <form id="japanCharterForm" style="display:flex;flex-direction:column;gap:11px;">
+      <label class="toggle-switch">
+        <input type="checkbox" id="jcBooked" ${jc.booked ? 'checked' : ''} />
+        <span>已完成日本包車預訂</span>
+      </label>
+      <div class="form-row-2">
+        <div class="form-group"><label class="form-label">送機日期</label><input type="date" class="form-control" id="jcDate" value="${esc(jc.date || '2027-03-27')}" /></div>
+        <div class="form-group"><label class="form-label">飯店上車時間</label><input class="form-control" id="jcTime" value="${esc(jc.pickupTime || '09:30')}" /></div>
+        <div class="form-group"><label class="form-label">建議預訂截止日</label><input type="date" class="form-control" id="jcDeadline" value="${esc(jc.deadlineDate || '2027-02-10')}" /></div>
+        <div class="form-group"><label class="form-label">預估車程</label><input class="form-control" id="jcDuration" value="${esc(jc.duration || '')}" /></div>
+      </div>
+      <div class="form-group"><label class="form-label">上車地點</label><input class="form-control" id="jcPickup" value="${esc(jc.pickupLocation || '')}" /></div>
+      <div class="form-group"><label class="form-label">下車機場</label><input class="form-control" id="jcDropoff" value="${esc(jc.dropoffLocation || '')}" /></div>
+      <div class="form-group"><label class="form-label">預算行情</label><input class="form-control" id="jcCost" value="${esc(jc.estimatedCost || '')}" /></div>
+      <div class="form-group"><label class="form-label">車型與兒童座椅備註</label><input class="form-control" id="jcVehicle" value="${esc(jc.vehicleNote || '')}" /></div>
+      <div class="form-row-2">
+        <div class="form-group"><label class="form-label">司機姓名</label><input class="form-control" id="jcDriver" value="${esc(jc.driverName || '')}" /></div>
+        <div class="form-group"><label class="form-label">司機電話 / LINE</label><input class="form-control" id="jcPhone" value="${esc(jc.driverPhone || '')}" /></div>
+      </div>
+      <div class="form-group"><label class="form-label">車牌號碼</label><input class="form-control" id="jcPlate" value="${esc(jc.plateNo || '')}" /></div>
+      <button type="submit" class="btn btn-primary btn-block">💾 儲存日本包車資料</button>
+    </form>
+  `,
+    (body) => {
+      body.querySelector('#japanCharterForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        state.tripInfo.japanCharter = {
+          ...(state.tripInfo.japanCharter || {}),
+          booked: body.querySelector('#jcBooked').checked,
+          date: body.querySelector('#jcDate').value,
+          pickupTime: body.querySelector('#jcTime').value.trim(),
+          deadlineDate: body.querySelector('#jcDeadline').value,
+          duration: body.querySelector('#jcDuration').value.trim(),
+          pickupLocation: body.querySelector('#jcPickup').value.trim(),
+          dropoffLocation: body.querySelector('#jcDropoff').value.trim(),
+          estimatedCost: body.querySelector('#jcCost').value.trim(),
+          vehicleNote: body.querySelector('#jcVehicle').value.trim(),
+          driverName: body.querySelector('#jcDriver').value.trim(),
+          driverPhone: body.querySelector('#jcPhone').value.trim(),
+          plateNo: body.querySelector('#jcPlate').value.trim(),
+          updatedAt: nowIso()
+        };
+        commitState(true);
+        closeModal();
+        showToast('🚐 已儲存橫濱→成田包車送機資料');
       });
     }
   );

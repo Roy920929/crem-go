@@ -4,9 +4,12 @@
  */
 
 export const FUJI_SPOTS = [
-  { id: 'kawaguchiko', name: '河口湖', elevation: '830m', lat: 35.4982, lng: 138.7686 },
+  { id: 'fujigane', name: '富士ヶ嶺', elevation: '920m', lat: 35.4295, lng: 138.6062 },
   { id: 'yamanakako', name: '山中湖', elevation: '980m', lat: 35.4148, lng: 138.8758 },
-  { id: 'gotemba', name: '御殿場', elevation: '450m', lat: 35.3088, lng: 138.9347 }
+  { id: 'gotemba', name: '御殿場', elevation: '450m', lat: 35.3088, lng: 138.9347 },
+  { id: 'minamiashigara', name: '南足柄（早櫻）', elevation: '120m', lat: 35.3186, lng: 139.1045 },
+  { id: 'yokohama', name: '橫濱馬車道', elevation: '15m', lat: 35.4508, lng: 139.6365 },
+  { id: 'makuhari', name: '幕張', elevation: '10m', lat: 35.6485, lng: 140.0419 }
 ];
 
 const WEATHER_CACHE_PREFIX = 'cremgo_weather_cache_v1_';
@@ -121,12 +124,16 @@ export function getSeasonalReminder(startDateStr) {
 
   if (month === 12 || month <= 2) {
     seasonTitle = `${month} 月（冬季乾冷・富士山露臉機率全年最高！）`;
-    tempRange = '河口湖均溫約 -4°C ～ 8°C，早晚常在零度以下';
+    tempRange = '富士五湖均溫約 -4°C ～ 8°C，早晚常在零度以下';
     tips = '日夜溫差常超過 10°C 且路面易結霜／降雪，務必預約雪胎！雖然寒冷但晴天率極高，看到雪白富士山的機率最棒。';
-  } else if (month >= 3 && month <= 5) {
+  } else if (month === 3) {
+    seasonTitle = `3 月下旬（南足柄早櫻・橫濱櫻花季・山區清晨 0–5°C）`;
+    tempRange = '富士ヶ嶺／山中湖清晨約 0°C ～ 5°C（白天 10–14°C）；橫濱約 7°C ～ 16°C';
+    tips = '富士ヶ嶺與山中湖海拔近千公尺，清晨道路偶有結霜或殘雪，取車前請向租車公司確認是否需雪胎；Elio（1y11m）與 Milo（7m）採洋蔥式穿搭＋推車防風罩，橫濱海風大日落後體感也偏涼。';
+  } else if (month >= 4 && month <= 5) {
     seasonTitle = `${month} 月（春季賞櫻與芝櫻・早晚溫差極大）`;
-    tempRange = '河口湖均溫約 2°C ～ 18°C，山中湖海拔高再低 2–3°C';
-    tips = '白天曬太陽很溫暖，但太陽一落山立刻降溫超過 10°C；3 月至 4 月初偶有春雪，洋蔥式穿法＋推車毛毯必備。';
+    tempRange = '河口湖均溫約 4°C ～ 19°C，山中湖海拔高再低 2–3°C';
+    tips = '白天曬太陽很溫暖，但太陽一落山立刻降溫超過 10°C；洋蔥式穿法＋推車毛毯必備。';
   } else if (month >= 6 && month <= 8) {
     seasonTitle = `${month} 月（夏季避暑・午後山區易起雲雨）`;
     tempRange = '河口湖均溫約 15°C ～ 27°C（比東京涼爽 5°C）';
@@ -149,7 +156,7 @@ export function getSeasonalReminder(startDateStr) {
 /**
  * 抓取 Open-Meteo 7 天天氣預報（含每日雲量均值計算與離線快取）
  */
-export async function fetchSpotWeather(spotId = 'kawaguchiko') {
+export async function fetchSpotWeather(spotId = 'fujigane') {
   const spot = FUJI_SPOTS.find((s) => s.id === spotId) || FUJI_SPOTS[0];
   const cacheKey = WEATHER_CACHE_PREFIX + spot.id;
 

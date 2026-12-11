@@ -4,13 +4,20 @@
  * Supports Offline-First localStorage + Last-Write-Wins (LWW) Cloud Sync
  */
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 export const STORAGE_KEY = 'cremgo_fuji_state_v1';
 export const INTEGRATIONS_STORAGE_KEY = 'cremgo_integrations_v1';
 export const FONT_PREF_KEY = 'cremgo_font_theme_v1';
 export const ITIN_VIEW_KEY = 'cremgo_itin_view_mode_v1';
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 export const GEMINI_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+
+export const DAY_TRANSPORT_LABELS = {
+  drive: { label: '自駕', badgeClass: 'badge-coral', icon: '🚗', showMapCode: true },
+  'drive-to-return': { label: '自駕→橫濱還車', badgeClass: 'badge-amber', icon: '🚗', showMapCode: true },
+  transit: { label: '橫濱電車・計程車', badgeClass: 'badge-sage', icon: '🚃', showMapCode: false },
+  charter: { label: '包車送機', badgeClass: 'badge-cream', icon: '🚐', showMapCode: false }
+};
 
 export function normalizeGeminiModelName(model) {
   const clean = String(model || '').trim();
@@ -63,45 +70,45 @@ export const FONT_THEMES = [
 export const SAKURA_SITES = [
   {
     id: 'sakura_nkishou',
-    name: '日本氣象株式會社（櫻花導航）',
+    name: '日本氣象株式會社（櫻花導航 JMC）',
     url: 'https://n-kishou.com/corp/news-contents/sakura/',
     tag: '最早發布',
-    desc: '最早發布全日本櫻花開花與滿開預測，精準度高，適合提早規劃四月賞櫻日程。'
+    desc: '最早發布橫濱・關東櫻花開花與滿開預測（2027 年預報約 1–2 月起更新），每週一追蹤基準。'
   },
   {
     id: 'sakura_weathernews',
     name: 'Weathernews 櫻花頻道',
     url: 'https://weathernews.jp/sakura/',
     tag: '即時照片',
-    desc: '花況更新快，匯集各地網友即時上傳的花況照片回報。'
+    desc: '花況更新快，可看網友回報的南足柄春めき櫻與橫濱根岸森林公園即時實拍。'
   },
   {
     id: 'sakura_tenki',
     name: '日本氣象協會 tenki.jp',
     url: 'https://tenki.jp/sakura/',
     tag: '天氣連動',
-    desc: '結合每日氣溫、降雨預報與賞櫻指數，適合出發前微調賞櫻天數。'
+    desc: '結合每日氣溫、降雨與賞櫻指數，出發前評估 3/21 南足柄是否繞行最實用。'
   },
   {
     id: 'sakura_weathermap',
     name: 'Weathermap 櫻花前線',
     url: 'https://sakura.weathermap.jp/',
     tag: '視覺前線圖',
-    desc: '視覺化全國開花前線圖，一眼看懂東京與河口湖的花期差距。'
+    desc: '視覺化關東與靜岡開花前線，一眼對照橫濱（3/24、3/26）與御殿場（秩父宮枝垂櫻）花期。'
   },
   {
     id: 'sakura_walkerplus',
     name: 'Walkerplus 賞櫻名所',
     url: 'https://hanami.walkerplus.com/',
     tag: '單點花況',
-    desc: '可精準查詢河口湖北岸、新倉山淺間公園等單一景點的即時花況與夜櫻情報。'
+    desc: '可精準查詢「根岸森林公園」、「一ノ堰ハラネ／春木径」、「新港パーク」單點開花進度。'
   },
   {
-    id: 'sakura_fujisan',
-    name: '富士河口湖觀光聯盟',
-    url: 'https://fujisan.ne.jp/',
-    tag: '在地公告',
-    desc: '富士山與河口湖在地櫻花祭典、交通管制、臨時停車與最新花況公告。'
+    id: 'sakura_minamiashigara',
+    name: '南足柄市・春めき桜＆橫濱觀光情報',
+    url: 'https://www.city.minamiashigara.kanagawa.jp/kankou/flower/harumeki.html',
+    tag: '早櫻在地',
+    desc: '南足柄「春めき桜」（一ノ堰ハラネ／春木径・幸せ道）3 月中下旬官方開花狀態公告。'
   }
 ];
 
@@ -111,10 +118,26 @@ export function createDefaultSakuraTracker(ts = nowIso()) {
     updatedAt: ts,
     customNotes: [
       {
-        id: 'sakura_note_demo_1',
-        title: '新倉山淺間公園（忠靈塔＋富士山＋櫻花）',
+        id: 'sakura_note_2027_1',
+        title: 'Day 2（3/21）條件式早櫻：南足柄 一ノ堰ハラネ／春木径・幸せ道',
+        url: 'https://www.city.minamiashigara.kanagawa.jp/kankou/flower/harumeki.html',
+        note: '春めき桜（3 月中下旬見頃）。出發前依 3/15 總結評估：花況好＋晴天就繞去停 45–60 分；否則好市多採買完直達 VACILANDO。',
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'sakura_note_2027_2',
+        title: 'Day 5（3/24）＆ Day 7（3/26）主場：橫濱根岸森林公園（染井吉野）',
         url: 'https://hanami.walkerplus.com/',
-        note: '四月上旬～中旬最美；帶推車可走緩坡道，建議 08:30 前抵達避開停車與拍照排隊。',
+        note: '3/24 先看（可能約五分開，10:00 前停車位較穩）；3/26 較近滿開，可由 OMO5 搭計程車 15 分再訪。',
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'sakura_note_2027_3',
+        title: 'Day 7（3/26）17:50 黃金時刻：カップヌードルミュージアムパーク（新港パーク）',
+        url: 'https://www.google.com/maps/search/?api=1&query=35.456411,139.637854',
+        note: 'Carol 指定點（35.456411, 139.637854）：隔水正對摩天輪拍夕陽＋櫻花＋點燈；順走汽車道與さくら通り空中步道。',
         updatedAt: ts,
         deleted: false
       }
@@ -518,14 +541,153 @@ export const DRIVING_AND_FAMILY_TIPS = [
 ];
 
 /**
- * 產生完整的「日本富士山 5 天 4 夜親子自駕」示範資料
+ * 預設日本當地送機包車結構（橫濱 → 成田機場）
+ */
+export function createDefaultJapanCharter(ts = nowIso()) {
+  return {
+    updatedAt: ts,
+    booked: false,
+    date: '2027-03-27',
+    pickupTime: '09:30',
+    pickupLocation: 'OMO5 横浜馬車道 by 星野リゾート（中区北仲通 5-57-2）',
+    dropoffLocation: '成田國際機場（NRT）',
+    duration: '約 90–120 分（13:45 起飛，建議 09:30 出發）',
+    estimatedCost: '約 ¥23,000–32,000 起（兒童座椅約 ¥2,000／台）',
+    vehicleNote: '2 張兒童座椅（Elio＋Milo）＋大型行李，建議指定 Hiace 車型',
+    deadlineDate: '2027-02-10',
+    channel: '日本包車送機（出發前 1–2 個月預訂）',
+    driverName: '',
+    driverPhone: '',
+    plateNo: '',
+    notes: '橫濱期間不開車，退房後直接飯店門口上車直達成田機場。'
+  };
+}
+
+/**
+ * 預設「2027-03-20 – 03-27 行前搶票與確認時間軸」
+ */
+export function createDefaultPreTripTodos(ts = nowIso()) {
+  return [
+    {
+      id: 'todo_vacilando',
+      stage: '現在優先',
+      dueDate: '',
+      title: '確認 VACILANDO 富士ヶ嶺：嬰兒床、兒童餐椅、樓梯／暖爐安全、10:00 入住與 14:00 退房',
+      note: '山梨県南都留郡富士河口湖町富士ヶ嶺 1110-78（一棟貸し別荘），一併確認嬰幼兒同住費用。',
+      urgent: false,
+      done: false,
+      updatedAt: ts,
+      deleted: false
+    },
+    {
+      id: 'todo_car_rental',
+      stage: '現在優先',
+      dueDate: '',
+      title: '預訂租車（3/20 成田取車 → 3/24 橫濱異地還車）：大行李廂＋雙汽座＋ETC＋雪胎詢問',
+      note: '需嬰兒座椅（Milo 7m）＋幼兒汽座（Elio 1y11m），並裝得下好市多幕張採買戰利品；詢問 3 月下旬山區雪胎。',
+      urgent: false,
+      done: false,
+      updatedAt: ts,
+      deleted: false
+    },
+    {
+      id: 'todo_license',
+      stage: '現在優先',
+      dueDate: '',
+      title: '辦理台灣駕照日文譯本（監理站申請，非國際駕照）',
+      note: '出發當天需同時攜帶「台灣駕照正本＋日文譯本＋護照」。',
+      urgent: false,
+      done: false,
+      updatedAt: ts,
+      deleted: false
+    },
+    {
+      id: 'todo_omo5',
+      stage: '現在優先',
+      dueDate: '',
+      title: '預訂 OMO5 横浜馬車道 by 星野リゾート（3/24–3/27，3 晚）並預約免費嬰兒床',
+      note: '6 歲以下添い寝免費、全房型附廚房與洗濯乾燥機、1F 有 LINCOS 超市；飯店無專用停車場（抵達即還車）。',
+      urgent: false,
+      done: false,
+      updatedAt: ts,
+      deleted: false
+    },
+    {
+      id: 'todo_charter',
+      stage: '出發前 1–2 個月',
+      dueDate: '2027-02-10',
+      title: '預訂 3/27 橫濱 → 成田包車送機（指定 Hiace＋2 張兒童座椅，09:30 出發）',
+      note: '行情約 ¥23,000–32,000 起，兒童座椅約 ¥2,000／台。',
+      urgent: false,
+      done: false,
+      updatedAt: ts,
+      deleted: false
+    },
+    {
+      id: 'todo_toy_museum',
+      stage: '出發前 1 個月',
+      dueDate: '2027-02-20',
+      title: '線上購買「富士山木のおもちゃ美術館」3/24 門票（Asoview）',
+      note: '1 歲以上收費（Elio 需票、Milo 免費）；每週二休館，3/24（週三）正常營業。',
+      urgent: false,
+      done: false,
+      updatedAt: ts,
+      deleted: false
+    },
+    {
+      id: 'todo_jojoen',
+      stage: '出發前 1 個月',
+      dueDate: '2027-02-20',
+      title: '訂位「叙々苑 横浜スカイビル 28F」3/25 午餐（詢問兒童椅／包廂）',
+      note: '與寶可夢中心橫濱（8F）同棟，動線最順。',
+      urgent: false,
+      done: false,
+      updatedAt: ts,
+      deleted: false
+    },
+    {
+      id: 'todo_fumotoppara',
+      stage: '出發前 1 個月',
+      dueDate: '2027-02-20',
+      title: '確認ふもとっぱら官網「金山テラス」3/22 非露營客日歸入場方式',
+      note: '餐點 L.O. 14:00，非露營客「テラスのみ利用」停車 2 小時 ¥500（確認是否需日歸預約）。',
+      urgent: false,
+      done: false,
+      updatedAt: ts,
+      deleted: false
+    },
+    {
+      id: 'todo_anpanman',
+      stage: '搶票紅燈・2027-02-25 10:00 JST',
+      dueDate: '2027-02-25',
+      title: '搶購「橫濱麵包超人兒童博物館」3/25 日時指定 WEB 票（28 天前 10:00 日本時間開賣）',
+      note: '1 歲以上 ¥2,200–2,800（Elio 需票、Milo 免費）。3F 寶寶區與體能區 1/12–4/15 改裝關閉，2F 與 1F 照常、當日可再入館。',
+      urgent: true,
+      done: false,
+      updatedAt: ts,
+      deleted: false
+    },
+    {
+      id: 'todo_final_week',
+      stage: '出發前 1 週（3/13–3/15）',
+      dueDate: '2027-03-13',
+      title: '最終確認：各住宿嬰兒床、牧場／美術館營業日曆＋3/15 櫻花總結決定 Day 2 是否繞南足柄',
+      note: '對照 JMC / Weathernews / tenki.jp 橫濱與南足柄春めき櫻花況，決定 3/21 走直達或賞櫻。',
+      urgent: false,
+      done: false,
+      updatedAt: ts,
+      deleted: false
+    }
+  ];
+}
+
+/**
+ * 產生完整的「2027 富士・橫濱 8 天 7 夜親子旅（Elio 1y11m + Milo 7m）」真實行程資料
  */
 export function createDemoState() {
   const ts = nowIso();
-  const startDate = addDaysStr(14); // 14 天後出發（可觸發季節氣候提示 & 預約倒數提醒）
-  const endDate = addDaysStr(18);
-  const transferDeadline = addDaysStr(5); // 5 天後截止（觸發頂部行前警示橫幅！）
-  const freeCancelDate = addDaysStr(7); // 7 天後免費取消截止
+  const startDate = '2027-03-20';
+  const endDate = '2027-03-27';
 
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -534,76 +696,86 @@ export function createDemoState() {
     exchangeRate: 0.215, // 1 JPY -> TWD
     tripInfo: {
       id: 'trip_main',
-      title: '日本富士山 5 天 4 夜親子自駕',
+      title: '2027 富士・橫濱 8 天 7 夜親子旅',
       startDate,
       endDate,
       adults: 2,
-      children: 1,
-      childAgesNote: '1 歲半寶寶（需汽座＋推車）',
+      children: 2,
+      childAgesNote: 'Elio（1歲11個月・幼兒汽座/1歲以上需票）＋ Milo（7個月・嬰兒座椅/免費）',
       updatedAt: ts,
-      selectedAirportRouteId: 'tsa_hnd',
+      selectedAirportRouteId: 'tpe_nrt',
+      dayTransportModes: {
+        1: 'drive',
+        2: 'drive',
+        3: 'drive',
+        4: 'drive',
+        5: 'drive-to-return',
+        6: 'transit',
+        7: 'transit',
+        8: 'charter'
+      },
       flightSearch: {
-        from: 'TSA',
-        to: 'HND',
+        from: 'TPE',
+        to: 'NRT',
         departDate: startDate,
         returnDate: endDate,
         adults: 2,
-        children: 1,
+        children: 2,
         updatedAt: ts
       },
       flights: {
         updatedAt: ts,
         outbound: {
-          flightNo: 'JL096',
-          airline: '日本航空 JAL',
+          flightNo: '待填入班號',
+          airline: '桃園 → 成田（3/20 14:20 抵達）',
           date: startDate,
-          departAirport: 'TSA 台北松山',
-          arriveAirport: 'HND 東京羽田',
-          departTime: '09:10',
-          arriveTime: '13:10',
-          terminal: '松山第一航廈 → 羽田 T3',
-          checkinNote: '起飛前 2.5 小時開櫃（06:40）；松山出境後右側有育嬰室與飲水機',
-          baggageAllowance: '託運 23kg × 2 件/人・手提 10kg',
+          departAirport: 'TPE 桃園機場',
+          arriveAirport: 'NRT 東京成田',
+          departTime: '10:00',
+          arriveTime: '14:20',
+          terminal: 'TPE → NRT（抵達成田後取車開往幕張，約 45 分）',
+          checkinNote: '起飛前 2.5–3 小時抵達機場報到；兩寶（Elio＋Milo）優先使用親子友善通道',
+          baggageAllowance: '託運行李＋兩台汽座不需自帶（日本租車＆包車預約）',
           strollerNote: '申請機邊託運（Gate Check），折疊收納袋先裝好掛名牌'
         },
         return: {
-          flightNo: 'JL099',
-          airline: '日本航空 JAL',
+          flightNo: '待填入班號',
+          airline: '成田 → 桃園（3/27 13:45 起飛）',
           date: endDate,
-          departAirport: 'HND 東京羽田',
-          arriveAirport: 'TSA 台北松山',
-          departTime: '17:55',
-          arriveTime: '20:55',
-          terminal: '羽田 T3 → 松山第一航廈',
-          checkinNote: '建議 15:00 還車抵達 T3；4F 江戶小路與登機口旁皆有寬敞育嬰室',
-          baggageAllowance: '託運 23kg × 2 件/人・手提 10kg',
-          strollerNote: '羽田機場過安檢後提供免費機場推車可借至登機口'
+          departAirport: 'NRT 東京成田',
+          arriveAirport: 'TPE 桃園機場',
+          departTime: '13:45',
+          arriveTime: '16:50',
+          terminal: 'NRT → TPE（09:30 由 OMO5 橫濱馬車道搭包車出發，車程 90–120 分）',
+          checkinNote: '建議 11:15–11:30 抵達成田機場辦理報到與免稅採買，出境後有育嬰室與調乳熱水',
+          baggageAllowance: '預留橫濱寶可夢／麵包超人＆藥妝戰利品空間',
+          strollerNote: '過安檢後可借用成田機場免費推車至登機口'
         }
       },
       airportTransfer: {
         updatedAt: ts,
         outbound: {
-          booked: false, // 故意預設未預約，示範頂部醒目提醒！
-          channel: '信用卡免費機場接送（預約專線／網銀）',
-          deadlineDate: transferDeadline,
-          pickupTime: '06:00',
+          booked: false,
+          channel: '台灣住家 → 桃園機場（信用卡接送／包車）',
+          deadlineDate: '2027-03-01',
+          pickupTime: '07:00',
           pickupLocation: '台灣住家大樓大廳',
-          carSeatConfirmed: true,
-          carSeatNote: '需 1 張幼兒安全汽座（1–4 歲）',
-          luggageCount: '29吋 × 2 + 登機箱 × 1 + 折疊推車 × 1',
+          carSeatConfirmed: false,
+          carSeatNote: '需 2 張汽座（Elio 幼兒汽座＋Milo 嬰兒提籃/座椅）',
+          luggageCount: '大行李箱 × 2 + 登機箱 × 1 + 推車（＋預留回程戰利品）',
           driverName: '',
           driverPhone: '',
           plateNo: ''
         },
         return: {
           booked: false,
-          channel: '信用卡免費機場接送 / 自費包車備案',
-          deadlineDate: transferDeadline,
-          pickupTime: '21:30',
-          pickupLocation: '台北松山機場國際線入境大廳',
-          carSeatConfirmed: true,
-          carSeatNote: '需 1 張幼兒安全汽座（1–4 歲）',
-          luggageCount: '29吋 × 2 + 戰利品軟袋 × 1 + 推車 × 1',
+          channel: '桃園機場 → 台灣住家（信用卡接送／包車）',
+          deadlineDate: '2027-03-01',
+          pickupTime: '17:30',
+          pickupLocation: '桃園機場入境大廳',
+          carSeatConfirmed: false,
+          carSeatNote: '需 2 張汽座（Elio＋Milo）',
+          luggageCount: '大行李箱 × 2 + 戰利品袋 + 推車',
           driverName: '',
           driverPhone: '',
           plateNo: ''
@@ -611,317 +783,533 @@ export function createDemoState() {
       },
       carRental: {
         updatedAt: ts,
-        company: 'Toyota Rent a Car（羽田機場店）',
-        carModel: 'Noah / Voxy 7人座休旅（好放推車＋大行李）',
-        pickupBranch: '羽田機場店（T3 一樓租車櫃檯搭免費接駁車 10 分）',
-        pickupTime: `${startDate} 14:15`,
-        returnBranch: '羽田機場店（還車前 3km 加滿油）',
-        returnTime: `${endDate} 14:45`,
-        freeCancelDate: addDaysStr(10),
+        company: '成田機場取車 → 橫濱異地還車（待確認公司）',
+        carModel: '大行李廂休旅／7人座（裝好市多採買＋雙汽座＋推車）',
+        pickupBranch: '成田機場店（3/20 14:20 抵達後取車，開往幕張約 45 分）',
+        pickupTime: '2027-03-20 15:30',
+        returnBranch: '橫濱市區門市異地還車（3/24 入住 OMO5 後還車；異地還車費另計）',
+        returnTime: '2027-03-24 17:30',
+        freeCancelDate: '2027-03-10',
         fuelType: 'Regular 無鉛汽油（紅色油槍 ⛽）',
-        etcNote: '已加租 ETC 卡（中央道／東名高速走紫色 ETC 專用道，回程門市一併結算）',
-        childSeatConfirmed: true,
-        childSeatDetail: '已預約幼兒安全汽座 × 1（請取車時現場試裝確認 ISOFIX 穩固）',
-        emergencyPhone: '0120-010-789（24H 中文道路救援）',
-        bookingRef: 'TRC-2026-88419',
+        etcNote: '加租 ETC 卡；3 月下旬富士ヶ嶺／山中湖清晨 0–5°C 偶有結霜殘雪，取車前確認雪胎需求',
+        childSeatConfirmed: false,
+        childSeatDetail: '預約 2 張汽座：嬰兒座椅（Milo 7m）＋幼兒汽座（Elio 1y11m）；必帶台灣駕照正本＋日文譯本',
+        emergencyPhone: '0120-010-789（取車後更新租車公司 24H 救援專線）',
+        bookingRef: '待預訂填入',
         calendarEvents: {}
-      }
+      },
+      japanCharter: createDefaultJapanCharter(ts)
     },
 
+    preTripTodos: createDefaultPreTripTodos(ts),
+
     itinerary: [
-      // Day 1
+      // ==================== Day 1 (3/20 六・自駕) ====================
       {
-        id: 'itin_d1_1',
+        id: 'itin_2027_d1_1',
         day: 1,
-        time: '14:15',
-        title: '羽田機場取車＆裝妥兒童汽座',
+        time: '14:20',
+        title: '抵達成田機場 → 取車開往幕張（車程約 45 分）',
         category: '自駕交通',
-        address: '東京都大田区羽田空港 租車中心',
-        mapCode: '3 116 584*55',
-        lat: 35.5446,
-        lng: 139.7671,
-        parking: '租車門市附設交車區',
-        notes: '檢查外觀拍照、確認 ETC 卡已插入、導航切中文語音、先輸入第一站 MapCode。',
+        address: '千葉県成田市古込1-1 成田國際機場',
+        mapCode: '137 645 362*22',
+        lat: 35.772,
+        lng: 140.3929,
+        parking: '租車公司接駁車取車（現場確認雙汽座 ISOFIX 穩固＋雪胎）',
+        businessHours: '14:20 抵達',
+        closedDays: '無',
+        carolTip: '成田→幕張約 45 分；取車確認兩張汽座與 ETC',
+        notes: '必帶台灣駕照正本＋日文譯本（非國際駕照）。先檢查行李廂能否放入好市多大採買。',
         tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
         visited: false,
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'itin_d1_2',
+        id: 'itin_2027_d1_2',
         day: 1,
-        time: '15:30',
-        title: '海老名休息站（海老名 SA 下行）補眠＆餵奶',
-        category: '休息補給',
-        address: '神奈川県海老名市大谷南5-2-1',
-        mapCode: '15 081 612*14',
-        lat: 35.4307,
-        lng: 139.4024,
-        parking: '免費大型停車場（有無障礙與親子優先車位）',
-        notes: '東名高速超人氣休息站！必買波蘿麵包；育嬰室有 70°C 調乳熱水機與獨立哺乳間。',
-        tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
-        visited: false,
-        updatedAt: ts,
-        deleted: false
-      },
-      {
-        id: 'itin_d1_3',
-        day: 1,
-        time: '17:20',
-        title: '西松屋 富士吉田店（補尿布、寶寶粥與防風備品）',
-        category: '母嬰採買',
-        address: '山梨県富士吉田市上吉田東2-1-25',
-        mapCode: '161 217 485*77',
-        lat: 35.4793,
-        lng: 138.8076,
-        parking: '店前免費平面大停車場（超好停）',
-        notes: '第一晚先來把整趟的尿布、濕紙巾、寶寶餅乾與副食品一次買齊，免從台灣扛！',
-        tags: { nursingRoom: true, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true },
-        visited: false,
-        updatedAt: ts,
-        deleted: false
-      },
-      {
-        id: 'itin_d1_4',
-        day: 1,
-        time: '18:30',
-        title: '入住「富士山奶油森之湯溫泉親子飯店」',
+        time: '16:30',
+        title: '幕張 Airbnb 入住安頓',
         category: '住宿休息',
-        address: '山梨県南都留郡富士河口湖町浅川1165-1',
-        mapCode: '161 302 254*12',
-        lat: 35.5122,
-        lng: 138.7745,
-        parking: '飯店免費平面停車場（就在大廳旁）',
-        notes: '辦理入住確認嬰兒床與澡盆已放進房間，享用飯店自助晚餐後泡私人貸切風呂。',
+        address: '千葉県千葉市美浜区（海浜幕張周邊）',
+        mapCode: '',
+        lat: 35.6485,
+        lng: 140.0419,
+        parking: '依 Airbnb 房東指示停車',
+        businessHours: '依房東入住時間',
+        closedDays: '無',
+        carolTip: '先放行李讓兩寶活動一下',
+        notes: '幕張僅住 1 晚，只需拿今晚換洗衣物，大行李不必全攤開。',
+        tags: { nursingRoom: false, hotWater70: true, diaperTable: false, cleanToilet: true, strollerFriendly: true },
+        visited: false,
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'itin_2027_d1_3',
+        day: 1,
+        time: '17:30',
+        title: '海濱幕張購物＆晚餐（可彈性先逛好市多幕張避開週日人潮）',
+        category: '百貨購物',
+        address: '千葉県千葉市美浜区豊砂1-4（好市多幕張／AEON Mall 幕張新都心）',
+        mapCode: '6 520 715*12',
+        lat: 35.6561,
+        lng: 140.0258,
+        parking: '商場大型平面／立體免費停車場',
+        businessHours: '10:00–20:00（好市多）／10:00–21:00（AEON）',
+        closedDays: '無',
+        carolTip: '若體力夠可趁週六傍晚先逛好市多，避開週日早上人潮',
+        notes: '台灣好市多會員卡可在日本使用！AEON Mall 幕張新都心內有大型育嬰室、70°C 熱水與西松屋／阿卡將補給。',
         tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
         visited: false,
         updatedAt: ts,
         deleted: false
       },
 
-      // Day 2
+      // ==================== Day 2 (3/21 日・自駕) ====================
       {
-        id: 'itin_d2_1',
+        id: 'itin_2027_d2_1',
         day: 2,
-        time: '09:00',
-        title: '河口湖大石公園（富士山湖景散步＆霜淇淋）',
-        category: '親子景點',
-        address: '山梨県南都留郡富士河口湖町大石2585',
-        mapCode: '161 360 444*25',
-        lat: 35.5227,
-        lng: 138.7455,
-        parking: '免費大型平面停車場（早點到免排隊）',
-        notes: '上午順光拍富士山最清楚！步道全平緩推車超順，自然生活館有乾淨廁所與尿布台。',
+        time: '09:30',
+        title: '好市多幕張倉庫店（採買別墅 BBQ 肉類、麵包、飲料）',
+        category: '母嬰採買',
+        address: '千葉県千葉市美浜区豊砂1-4 コストコ幕張倉庫店',
+        mapCode: '6 520 744*36',
+        lat: 35.6568,
+        lng: 140.0249,
+        parking: '好市多附設免費大型停車場',
+        businessHours: '10:00–20:00（週日人多建議開門前抵達）',
+        closedDays: '無',
+        aiStatus: 'warn',
+        statusReason: '週日人潮較多，建議 10:00 開門即入場快買快走',
+        carolTip: '台灣好市多卡通用；買肉／麵包／飲料大包裝，週日建議開門就進',
+        notes: '採買分工：好市多買肉類、麵包、飲料大包裝；蔬菜、牛奶、副食品與尿布留到富士吉田／河口湖超市買。',
         tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true },
         visited: false,
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'itin_d2_2',
+        id: 'itin_2027_d2_2',
         day: 2,
-        time: '11:30',
-        title: 'ほうとう不動 東戀路店（超人氣餺飥麵）',
-        category: '親子美食',
-        address: '山梨県南都留郡富士河口湖町船津東恋路2458',
-        mapCode: '161 241 667*63',
-        lat: 35.4906,
-        lng: 138.7586,
-        parking: '店旁超大免費停車場',
-        notes: '白色雲朵造型建築超吸睛！11:30 前到免排隊；南瓜蔬菜湯頭清甜超適合分給寶寶吃。',
+        time: '12:30',
+        title: '富士吉田／河口湖超市採買（Ogino・MaxValu）＋順停山中湖平野の浜',
+        category: '母嬰採買',
+        address: '山梨県南都留郡富士河口湖町船津545-3（オギノ河口湖店）',
+        mapCode: '161 241 620*41',
+        lat: 35.4926,
+        lng: 138.7605,
+        parking: '大型免費平面停車場',
+        businessHours: '09:00–21:00',
+        closedDays: '無',
+        carolTip: '幕張直達約 3h；買蔬菜／牛奶／袋裝副食品／尿布，順停平野の浜 20 分拍富士山',
+        notes: '直達富士ヶ嶺路線會經過山中湖，天氣好可在平野の浜停 20 分鐘拍富士山，接著超市買齊 Day 2 晚餐 BBQ 與 Day 3 早餐食材。',
         tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true },
         visited: false,
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'itin_d2_3',
+        id: 'itin_2027_d2_3',
         day: 2,
         time: '14:00',
-        title: '富士急樂園・湯瑪士樂園（Thomas Land）',
-        category: '親子景點',
-        address: '山梨県富士吉田市新西原5-6-1',
-        mapCode: '161 215 113*28',
-        lat: 35.4871,
-        lng: 138.7805,
-        parking: '第一停車場（收費，離湯瑪士園區入口近）',
-        notes: '免費入園可單買湯瑪士設施券！園內育嬰室有獨立哺乳間、70°C 調乳熱水與微波爐。',
-        tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
-        visited: false,
-        updatedAt: ts,
-        deleted: false
-      },
-      {
-        id: 'itin_d2_4',
-        day: 2,
-        time: '17:00',
-        title: '回飯店室內溫水泳池戲水＆溫泉放鬆',
+        title: 'VACILANDO（富士ヶ嶺）一棟貸し別荘入住・午睡＆別墅 BBQ',
         category: '住宿休息',
-        address: '山梨県南都留郡富士河口湖町浅川1165-1',
-        mapCode: '161 302 254*12',
-        lat: 35.5122,
-        lng: 138.7745,
-        parking: '飯店免費停車場',
-        notes: '記得幫寶寶穿上防水游泳尿布，游完泳直接在飯店洗烘衣機洗好泳衣超方便。',
+        address: '山梨県南都留郡富士河口湖町富士ヶ嶺1110-78',
+        mapCode: '161 063 412*55',
+        lat: 35.4295,
+        lng: 138.6062,
+        parking: '別墅專屬免費停車位',
+        businessHours: '10:00 起可入住（14:00 退房，出發前與房東再確認）',
+        closedDays: '無',
+        carolTip: '10:00 起即可入住！下午在 120㎡ 別墅安頓、兩寶午睡與準備 BBQ',
+        notes: '3 房 120㎡ 附廚房與 BBQ 設備。抵達後先檢查暖爐與樓梯對 Elio／Milo 的安全防護。',
         tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
         visited: false,
         updatedAt: ts,
         deleted: false
       },
 
-      // Day 3
+      // ==================== Day 3 (3/22 一・自駕) ====================
       {
-        id: 'itin_d3_1',
+        id: 'itin_2027_d3_1',
         day: 3,
         time: '09:30',
-        title: '富士野生動物園 Fuji Safari Park',
+        title: '馬飼野牧場（まかいの牧場・綿羊產羔期親子放電）',
         category: '親子景點',
-        address: '静岡県裾野市須山字藤原2255-27',
-        mapCode: '50 383 688*41',
-        lat: 35.2588,
-        lng: 138.8075,
-        parking: '園區免費停車場，也可直接開租來的車進猛獸區！',
-        notes: '自駕直接開進動物區寶寶完全不怕風吹日曬！另外可去互動牧場餵小馬與水豚。',
+        address: '静岡県富士宮市内野1327-1',
+        mapCode: '161 004 510*15',
+        lat: 35.3676,
+        lng: 138.5877,
+        parking: '免費大型平面停車場（VACILANDO 出發約 20 分）',
+        businessHours: '09:30–17:30（3/21 起延長至 17:30）',
+        closedDays: '12/1–3/20 週三四休（3/22 週一正常營業）',
+        carolTip: '車程 20 分；大人 ¥1,200、兩寶免費，1–3 月綿羊產羔期超療癒',
+        notes: '園區寬敞可推車、有餵小羊與富士山打卡點；設施內備有育嬰室與尿布台。',
         tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
         visited: false,
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'itin_d3_2',
+        id: 'itin_2027_d3_2',
         day: 3,
-        time: '13:30',
-        title: '時之栖／御殿場高原 親子景觀午餐',
+        time: '12:30',
+        title: '金山テラス（ふもとっぱら場內富士山景觀咖啡午餐）',
         category: '親子美食',
-        address: '静岡県御殿場市神山719',
-        mapCode: '50 245 771*82',
-        lat: 35.2494,
-        lng: 138.9183,
-        parking: '大片免費平面停車場',
-        notes: '腹地寬廣好跑跳，餐廳提供兒童椅、兒童餐與乾淨育嬰室。',
-        tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
+        address: '静岡県富士宮市麓156 ふもとっぱら場內',
+        mapCode: '161 063 142*66',
+        lat: 35.3999,
+        lng: 138.5629,
+        parking: '非露營客「テラスのみ利用」停車 2 小時 ¥500（牧場出發約 10 分）',
+        businessHours: '10:00–17:00（餐點最後點餐 L.O. 14:00）',
+        closedDays: '依ふもとっぱら官網公告',
+        lastOrderOrEntry: '餐點 L.O. 14:00',
+        reservationRequired: '出發前向官網確認非露營客日歸入場規定',
+        aiStatus: 'warn',
+        statusReason: '餐點最後點餐 14:00，且出發前需確認非露營客日歸入場方式',
+        carolTip: '餐點 L.O. 14:00！停車 2h ¥500，行前確認日歸入場',
+        notes: '牧場開車 10 分鐘即達，直面巨大富士山景觀露台用餐！務必在 14:00 前點餐。',
+        tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true },
         visited: false,
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'itin_d3_3',
+        id: 'itin_2027_d3_3',
         day: 3,
         time: '15:30',
-        title: '入住御殿場溫泉渡假飯店（富士景觀房）',
+        title: '返回 VACILANDO（富士ヶ嶺）悠閒休息＆晚餐自炊',
         category: '住宿休息',
-        address: '静岡県御殿場市深沢1312',
-        mapCode: '50 403 335*44',
-        lat: 35.3075,
-        lng: 138.9612,
-        parking: '飯店免費停車場（離 Outlet 只要 3 分鐘）',
-        notes: '位置超近御殿場 Outlet，隔天一早退房直接開門衝戰利品！',
+        address: '山梨県南都留郡富士河口湖町富士ヶ嶺1110-78',
+        mapCode: '161 063 412*55',
+        lat: 35.4295,
+        lng: 138.6062,
+        parking: '別墅免費停車',
+        businessHours: '全天',
+        closedDays: '無',
+        carolTip: '別墅第 2 晚，回程輕鬆煮晚餐陪 Elio＆Milo 玩',
+        notes: '早點回別墅讓兩個寶寶午睡、洗澡與吃晚餐，晚上順便打包明天「山中湖一晚小包」。',
         tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
         visited: false,
         updatedAt: ts,
         deleted: false
       },
 
-      // Day 4
+      // ==================== Day 4 (3/23 二・自駕) ====================
       {
-        id: 'itin_d4_1',
+        id: 'itin_2027_d4_1',
         day: 4,
         time: '10:00',
-        title: '御殿場 Premium Outlets（夫妻輪流逛＋兒童遊戲區）',
-        category: '逛街採買',
-        address: '静岡県御殿場市深沢1312',
-        mapCode: '50 403 275*17',
-        lat: 35.3073,
-        lng: 138.9628,
-        parking: '場內超大免費停車場（建議停 P4 或 Hill Side 離美食街近）',
-        notes: 'Hill Side 區有超新育嬰室、70°C 調乳機、兒童小樂園與富士山景！服務台可免費借推車。',
+        title: 'VACILANDO 悠閒早晨＆14:00 退房',
+        category: '住宿休息',
+        address: '山梨県南都留郡富士河口湖町富士ヶ嶺1110-78',
+        mapCode: '161 063 412*55',
+        lat: 35.4295,
+        lng: 138.6062,
+        parking: '別墅免費停車',
+        businessHours: '14:00 退房',
+        closedDays: '無',
+        carolTip: '14:00 才退房，早上完全不用趕！先整理好山中湖「一晚小包」',
+        notes: '早上可慢慢吃早餐、收拾行李與讓寶寶睡早覺，14:00 準時退房出發。',
         tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
         visited: false,
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'itin_d4_2',
+        id: 'itin_2027_d4_2',
         day: 4,
-        time: '12:30',
-        title: 'ITADAKI TERRACE 美食廣場（看富士山吃飯）',
-        category: '親子美食',
-        address: '御殿場 Premium Outlets Hill Side 區域',
-        mapCode: '50 403 275*17',
-        lat: 35.3082,
-        lng: 138.9648,
-        parking: 'Outlet 免費停車場',
-        notes: '設有專屬親子矮桌區、大量兒童餐椅、洗手台與旁邊就是育嬰室，避開 12:00 尖峰最舒服。',
-        tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
-        visited: false,
-        updatedAt: ts,
-        deleted: false
-      },
-      {
-        id: 'itin_d4_3',
-        day: 4,
-        time: '16:00',
-        title: '山中湖白鳥濱（餵天鵝＆看夕陽富士山）',
+        time: '14:30',
+        title: '鳴沢村活き活き広場（下午順光拍富士山＆幼兒放電）',
         category: '親子景點',
-        address: '山梨県南都留郡山中湖村平野',
-        mapCode: '161 131 446*33',
-        lat: 35.4243,
-        lng: 138.8986,
-        parking: '湖畔免費停車空地',
-        notes: '小朋友超愛看大白鳥！湖邊風大，下車前記得幫寶寶套上防風外套與帽子。',
+        address: '山梨県南都留郡鳴沢村8531-45（道の駅なるさわ旁）',
+        mapCode: '161 183 310*28',
+        lat: 35.4832,
+        lng: 138.6989,
+        parking: '免費大型停車場（VACILANDO 出發約 20 分）',
+        businessHours: '開放空間（道の駅 09:00–18:00）',
+        closedDays: '無',
+        carolTip: '車程 20 分，14:30–16:00 順光拍富士山；旁有道の駅なるさわ可補給',
+        notes: '免費大草皮開放空間非常適合 Elio 奔跑放電！旁邊道の駅なるさわ有乾淨廁所、尿布台與輕食補給。',
+        tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
+        visited: false,
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'itin_2027_d4_3',
+        day: 4,
+        time: '16:30',
+        title: '山中湖住宿入住＆傍晚湖邊散步看夕陽',
+        category: '住宿休息',
+        address: '山梨県南都留郡山中湖村平野／旭日丘周邊',
+        mapCode: '161 134 260*55',
+        lat: 35.4242,
+        lng: 138.9025,
+        parking: '住宿免費停車（鳴沢出發約 25 分）',
+        businessHours: '15:00 入住',
+        closedDays: '無',
+        carolTip: '車程 25 分；只住 1 晚用「一晚小包」免開大箱，傍晚散步看夕陽',
+        notes: '建議選平野或旭日丘一帶、步行可達湖畔。傍晚氣溫降很快，給雙寶穿好防風外套＋推車毛毯。',
+        tags: { nursingRoom: false, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
+        visited: false,
+        updatedAt: ts,
+        deleted: false
+      },
+
+      // ==================== Day 5 (3/24 三・自駕→橫濱還車) ====================
+      {
+        id: 'itin_2027_d5_1',
+        day: 5,
+        time: '09:00',
+        title: '山中湖早晨湖邊散步 → 10:30 退房出發',
+        category: '親子景點',
+        address: '山梨県南都留郡山中湖村平野（山中湖湖畔）',
+        mapCode: '161 134 260*55',
+        lat: 35.4242,
+        lng: 138.9025,
+        parking: '湖畔免費停車',
+        businessHours: '全天開放',
+        closedDays: '無',
+        carolTip: '清晨 0–5°C 留意保暖與路面結霜；10:30 出發開 30 分就到美術館',
+        notes: '早上湖面最平靜，有機會看到逆富士與天鵝；10:30 退房往御殿場只需 30 分鐘。',
         tags: { nursingRoom: false, hotWater70: false, diaperTable: false, cleanToilet: true, strollerFriendly: true },
         visited: false,
         updatedAt: ts,
         deleted: false
       },
-
-      // Day 5
       {
-        id: 'itin_d5_1',
+        id: 'itin_2027_d5_2',
         day: 5,
-        time: '09:30',
-        title: '忍野八海輕鬆散步＆買富士山伴手禮',
+        time: '11:00',
+        title: '富士山木のおもちゃ美術館（御殿場・富士山樹空の森內）',
         category: '親子景點',
-        address: '山梨県南都留郡忍野村忍草',
-        mapCode: '161 163 724*58',
-        lat: 35.4601,
-        lng: 138.8329,
-        parking: '周邊收費停車場（約 ¥300/次）',
-        notes: '早上人潮較少、泉水清澈見底可以看到大鯉魚；小橋略窄推車慢行即可。',
-        tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: false },
-        visited: false,
-        updatedAt: ts,
-        deleted: false
-      },
-      {
-        id: 'itin_d5_2',
-        day: 5,
-        time: '12:00',
-        title: '足柄休息站（EXPASA 足柄 上行）午餐＆最後補貨',
-        category: '休息補給',
-        address: '静岡県駿東郡小山町桑木603-18',
-        mapCode: '50 498 511*22',
-        lat: 35.3257,
-        lng: 138.9834,
-        parking: '高速休息站免費大停車場',
-        notes: '返程往羽田必停！設備新穎，有獨立哺乳室、70°C 熱水與小小孩放風區。',
+        address: '静岡県御殿場市印野1388-1（富士山樹空の森內）',
+        mapCode: '50 385 740*11',
+        lat: 35.3183,
+        lng: 138.8622,
+        parking: '樹空の森免費大型停車場（山中湖出發約 30 分）',
+        businessHours: '10:00–16:00（15:30 最後入館）',
+        closedDays: '每週二休館（3/24 週三正常營業！）',
+        lastOrderOrEntry: '15:30 最後入館',
+        reservationRequired: '建議事先於 Asoview 線上購票（1 歲以上收費：Elio 需票、Milo 免費）',
+        aiStatus: 'ok',
+        statusReason: '每週二休館，3/24（週三）正常營業且平日可再入館',
+        carolTip: '週二休館，今日週三營業！Asoview 先買票（Elio 需票、Milo 免費），15:30 最後入館',
+        notes: '全木質溫潤親子空間，非常適合 1 歲多與 7 個月雙寶！平日可當日再入館，館內有完善哺乳室、尿布台與熱水。',
         tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
         visited: false,
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'itin_d5_3',
+        id: 'itin_2027_d5_3',
         day: 5,
-        time: '14:45',
-        title: '加滿 Regular 油還車 → 羽田 T3 報到搭機',
+        time: '14:15',
+        title: '橫濱・根岸森林公園賞櫻（染井吉野櫻先看花況）',
+        category: '親子景點',
+        address: '神奈川県横浜市中区根岸台1-3',
+        mapCode: '8 587 424*28',
+        lat: 35.4241,
+        lng: 139.6356,
+        parking: '公園收費停車場（櫻花季易滿，若客滿改 3/26 搭計程車再訪）',
+        businessHours: '公園全天開放（停車場 05:30–22:00）',
+        closedDays: '無',
+        aiStatus: 'warn',
+        statusReason: '3/24 可能約五分開且櫻花季午後車位易滿，3/26 保留計程車再訪備案',
+        carolTip: '美術館開過來約 1h15m；若停車場滿或尚未滿開，3/26 搭計程車 15 分再來',
+        notes: '寬闊草皮與滿山染井吉野櫻超好拍，推車可沿外圍緩坡輕鬆推。',
+        tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true },
+        visited: false,
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'itin_2027_d5_4',
+        day: 5,
+        time: '16:45',
+        title: 'OMO5 横浜馬車道下行李入住 → 橫濱門市異地還車',
         category: '自駕交通',
-        address: '羽田機場租車還車點 → 第三航廈',
-        mapCode: '3 116 584*55',
-        lat: 35.5446,
-        lng: 139.7671,
-        parking: '還車門市免費接駁車直達 T3 出境層',
-        notes: '保留最後一次加油收據給門市確認；T3 4F 有哺乳室與尿布台，起飛前先換好尿布！',
+        address: '神奈川県横浜市中区北仲通5-57-2',
+        mapCode: '8 647 851*44',
+        lat: 35.4508,
+        lng: 139.6365,
+        parking: '飯店無專用停車場（先門口下行李＆家人入住，再開去橫濱門市還車）',
+        businessHours: '15:00 入住（還車前加滿 Regular 油）',
+        closedDays: '無',
+        carolTip: 'OMO5 無停車場！先下行李給 Carol 與兩寶，再開去還車（之後 3 天不開車）',
+        notes: '2026-01-15 新開幕，馬車道站 2a 出口直結，1F 就有 LINCOS 超市可買晚餐水果牛奶，房內有廚房與洗濯乾燥機可直接洗前幾天衣服！',
+        tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
+        visited: false,
+        updatedAt: ts,
+        deleted: false
+      },
+
+      // ==================== Day 6 (3/25 四・橫濱電車／步行) ====================
+      {
+        id: 'itin_2027_d6_1',
+        day: 6,
+        time: '10:00',
+        title: '橫濱麵包超人兒童博物館（日時指定 WEB 票）',
+        category: '親子景點',
+        address: '神奈川県横浜市西区みなとみらい6-2-9',
+        mapCode: '',
+        lat: 35.4646,
+        lng: 139.6279,
+        parking: '不開車：搭みなとみらい線（馬車道→新高島）或計程車約 6 分',
+        businessHours: '2・3F 博物館 10:00–17:00／1F 免費商場 10:00–18:00',
+        closedDays: '無（但 3F 部分區域 1/12–4/15 改裝關閉）',
+        reservationRequired: '2027-02-25 10:00 JST 開賣日時指定票（Elio 需票 ¥2,200–2,800、Milo 免費）',
+        aiStatus: 'warn',
+        statusReason: '2027/1/12–4/15 期間 3F 寶寶區與體能區改裝關閉，2F 表演與 1F 照常、當日可再入館',
+        carolTip: '3F 改裝至 4/15，2F 互動區與表演、1F 免費區照常；當日可再入館，停留抓 2–3 小時',
+        notes: '上午入館玩 2F「みんなのまち」與看表演，順路步行 5–10 分看一下みなとみらい櫻花花況。育嬰室與調乳熱水極完善。',
+        tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
+        visited: false,
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'itin_2027_d6_2',
+        day: 6,
+        time: '13:00',
+        title: '叙々苑 横浜スカイビル 28F（景觀燒肉午餐）',
+        category: '親子美食',
+        address: '神奈川県横浜市西区高島2-19-12 横浜スカイビル 28F',
+        mapCode: '',
+        lat: 35.4644,
+        lng: 139.6248,
+        parking: '由麵包超人博物館步行約 7 分（橫濱站東口直結）',
+        businessHours: '11:30–22:00（商業午餐超值）',
+        closedDays: '無',
+        reservationRequired: '出發前 1 個月事先訂位，並詢問兒童椅／包廂',
+        carolTip: '事先訂位＋確認兒童椅／包廂；與寶可夢中心同棟超順路',
+        notes: '高樓層海景吃敘敘苑商業午餐，吃飽直接搭電梯下樓去 8F 寶可夢中心！',
+        tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
+        visited: false,
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'itin_2027_d6_3',
+        day: 6,
+        time: '15:00',
+        title: '寶可夢中心橫濱（Sky Building 8F）＆橫濱站周邊散步購物',
+        category: '百貨購物',
+        address: '神奈川県横浜市西区高島2-19-12 横浜スカイビル 8F（マルイシティ橫濱）',
+        mapCode: '',
+        lat: 35.4644,
+        lng: 139.6248,
+        parking: '同棟電梯直達 8F；結束搭電車或計程車回馬車道 OMO5',
+        businessHours: '10:30–20:30',
+        closedDays: '無',
+        carolTip: '吃飽搭電梯下 8F 即達！商場內有育嬰室與尿布台',
+        notes: '逛完寶可夢中心可順逛同區百貨與藥妝，累了直接叫計程車 8 分鐘回 OMO5 休息。',
+        tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
+        visited: false,
+        updatedAt: ts,
+        deleted: false
+      },
+
+      // ==================== Day 7 (3/26 五・橫濱電車／計程車) ====================
+      {
+        id: 'itin_2027_d7_1',
+        day: 7,
+        time: '10:00',
+        title: '橫濱賞櫻彈性時段（根岸森林公園滿開備案／港未來散步）',
+        category: '親子景點',
+        address: '神奈川県横浜市中区根岸台1-3（或馬車道・櫻木町周邊）',
+        mapCode: '',
+        lat: 35.4241,
+        lng: 139.6356,
+        parking: '由 OMO5 搭計程車至根岸森林公園約 15 分（免找車位）',
+        businessHours: '全天開放',
+        closedDays: '無',
+        carolTip: '3/26 較接近滿開！從飯店搭計程車 15 分直達根岸森林公園最輕鬆',
+        notes: '若 3/24 花況僅五分開，今天早上趁人少搭計程車再訪根岸森林公園看滿開；若已滿足則改橫濱悠閒購物喝咖啡。',
+        tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true },
+        visited: false,
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'itin_2027_d7_2',
+        day: 7,
+        time: '13:30',
+        title: '橫濱自由購物＆汽車道・さくら通り空中步道賞櫻',
+        category: '百貨購物',
+        address: '神奈川県横浜市中区新港・桜木町（汽車道＆さくら通り）',
+        mapCode: '',
+        lat: 35.4529,
+        lng: 139.6347,
+        parking: 'OMO5 步行至櫻木町站約 8 分，全程平緩好推推車',
+        businessHours: '10:00–20:00',
+        closedDays: '無',
+        carolTip: '飯店走去櫻木町站 8 分；空中步道可俯瞰櫻花並木＋摩天輪＋日本丸',
+        notes: '最後採買日！推薦逛 World Porters／紅磚倉庫／Landmark Plaza（皆有優質育嬰室與 70°C 調乳熱水），順便把戰利品收進大行李箱。',
+        tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
+        visited: false,
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'itin_2027_d7_3',
+        day: 7,
+        time: '17:00',
+        title: 'カップヌードルミュージアムパーク（新港パーク・櫻花＋摩天輪黃金時刻）',
+        category: '親子景點',
+        address: '神奈川県横浜市中区新港2-7（座標 35.456411, 139.637854）',
+        mapCode: '',
+        lat: 35.456411,
+        lng: 139.637854,
+        parking: '由 OMO5 步行至櫻木町站 8 分接路線 A／或直接步行約 14 分',
+        businessHours: '公園全天開放（3/26 日落約 17:50）',
+        closedDays: '無',
+        carolTip: 'Carol 指定必拍點！17:50 日落前後同時拍夕陽＋櫻花＋摩天輪點燈',
+        notes: '在泡麵博物館西北側運河旁，隔水正對コスモクロック21摩天輪與園內櫻花。傍晚海風較涼，幫雙寶戴帽子與蓋推車毯。',
+        tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
+        visited: false,
+        updatedAt: ts,
+        deleted: false
+      },
+
+      // ==================== Day 8 (3/27 六・包車送機) ====================
+      {
+        id: 'itin_2027_d8_1',
+        day: 8,
+        time: '09:30',
+        title: 'OMO5 退房 → 包車送機前往成田機場（車程約 90–120 分）',
+        category: '自駕交通',
+        address: '神奈川県横浜市中区北仲通5-57-2（飯店大廳上車）',
+        mapCode: '',
+        lat: 35.4508,
+        lng: 139.6365,
+        parking: '專車直達（Hiace＋2 張兒童座椅，預約價約 ¥23,000–32,000 起）',
+        businessHours: '09:30 準時上車',
+        closedDays: '無',
+        carolTip: '09:30 出發、指定 Hiace＋雙汽座，直達成田機場免搬行李轉車',
+        notes: '退房前確認 1F LINCOS 買好車上給 Elio 吃的小點心與水，檢查護照與免稅單據。',
+        tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
+        visited: false,
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'itin_2027_d8_2',
+        day: 8,
+        time: '13:45',
+        title: '成田機場起飛返台（NRT → TPE）',
+        category: '自駕交通',
+        address: '千葉県成田市古込1-1 成田國際機場',
+        mapCode: '',
+        lat: 35.772,
+        lng: 140.3929,
+        parking: '航廈出發層下車',
+        businessHours: '13:45 起飛（約 11:30 報到）',
+        closedDays: '無',
+        carolTip: '出境後有完善育嬰室與調乳熱水，登機前幫兩寶換好尿布',
+        notes: '起飛降落時準備奶瓶／水杯或安撫奶嘴幫 Milo 與 Elio 緩解耳壓，平安回家！',
         tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true },
         visited: false,
         updatedAt: ts,
@@ -931,233 +1319,210 @@ export function createDemoState() {
 
     mapPins: [
       {
-        id: 'pin_oishi',
-        name: '河口湖大石公園（自然生活館）',
-        category: 'attraction',
-        lat: 35.5227,
-        lng: 138.7455,
-        mapCode: '161 360 444*25',
-        address: '山梨県南都留郡富士河口湖町大石2585',
-        notes: '步道全平緩超適合推車！上午拍富士山最美，必吃藍莓與巨峰葡萄霜淇淋。',
-        sos: {
-          hasNursingRoom: false,
-          hasHotWater70: false,
-          hasDiaperTable: true,
-          dadCanEnter: true,
-          hasCleanToilet: true,
-          floorNote: '自然生活館旁多功能無障礙廁所（1F 平面）',
-          testedNote: '多功能廁所空間大、爸爸可推嬰兒車直接進去換尿布。'
-        },
+        id: 'pin_2027_nrt',
+        name: '成田國際機場（NRT・取還機＆起降）',
+        category: 'want',
+        lat: 35.772,
+        lng: 140.3929,
+        mapCode: '137 645 362*22',
+        address: '千葉県成田市古込1-1',
+        notes: '3/20 14:20 抵達取車開往幕張（45 分）；3/27 13:45 回程起飛。',
+        sos: { hasNursingRoom: true, hasHotWater70: true, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: '各航廈出入境與登機門旁皆有獨立育嬰室＋70°C 調乳熱水（爸爸可進換尿布區）' },
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'pin_safari',
-        name: '富士野生動物園 Fuji Safari Park',
-        category: 'attraction',
-        lat: 35.2588,
-        lng: 138.8075,
-        mapCode: '50 383 688*41',
-        address: '静岡県裾野市須山字藤原2255-27',
-        notes: '可直接開自家租車進猛獸與草食動物區，下雨也不怕！互動區小朋友超嗨。',
-        sos: {
-          hasNursingRoom: true,
-          hasHotWater70: true,
-          hasDiaperTable: true,
-          dadCanEnter: true,
-          hasCleanToilet: true,
-          floorNote: '互動牧場旁「Baby Room」獨立小屋（1F）',
-          testedNote: '內有 70°C 調乳熱水器、3 個尿布台（爸爸可進公共區）、獨立拉簾哺乳間。'
-        },
+        id: 'pin_2027_costco',
+        name: '好市多幕張倉庫店（Costco Makuhari）',
+        category: 'baby_shop',
+        lat: 35.6568,
+        lng: 140.0249,
+        mapCode: '6 520 744*36',
+        address: '千葉県千葉市美浜区豊砂1-4',
+        notes: '台灣好市多會員卡通用！買 VACILANDO 別墅 BBQ 肉類、麵包、飲料大包裝。',
+        sos: { hasNursingRoom: false, hasHotWater70: false, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: '賣場出口洗手間附尿布台；鄰近 AEON Mall 幕張新都心有超大育嬰室與 70°C 熱水' },
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'pin_gotemba',
-        name: '御殿場 Premium Outlets（Hill Side 育嬰室）',
-        category: 'outlet',
-        lat: 35.3073,
-        lng: 138.9628,
-        mapCode: '50 403 275*17',
-        address: '静岡県御殿場市深沢1312',
-        notes: '關東最大富士山景 Outlet！West / East / Hill Side 三區都有育嬰室，Hill Side 最新最寬敞。',
-        sos: {
-          hasNursingRoom: true,
-          hasHotWater70: true,
-          hasDiaperTable: true,
-          dadCanEnter: true,
-          hasCleanToilet: true,
-          floorNote: 'Hill Side 美食廣場旁 1F 育嬰室、West Zone Welcome Center 旁',
-          testedNote: '五星級育嬰室！有 70°C 調乳機、微波爐、自動尿布垃圾桶；爸爸可進換尿布與調奶區。'
-        },
+        id: 'pin_2027_harumeki',
+        name: '南足柄・一ノ堰ハラネ／春木径（春めき桜）',
+        category: 'recommended',
+        lat: 35.3186,
+        lng: 139.1045,
+        mapCode: '57 260 510*15',
+        address: '神奈川県南足柄市怒田・狩川沿い',
+        notes: 'Day 2（3/21）條件式早櫻賞花點：花況好＋天氣好才繞過去停 45–60 分（多開約 1 小時）。',
+        sos: { hasNursingRoom: false, hasHotWater70: false, hasDiaperTable: false, dadCanEnter: false, hasCleanToilet: true, floorNote: '賞花期間設臨時廁所；熱水與育嬰室建議在沿途高速公路 SA（海老名／足柄）先處理' },
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'pin_thomas',
-        name: '富士急・湯瑪士樂園 Thomas Land',
-        category: 'attraction',
-        lat: 35.4871,
-        lng: 138.7805,
-        mapCode: '161 215 113*28',
-        address: '山梨県富士吉田市新西原5-6-1',
-        notes: '1–5 歲小小孩天堂！免買大門票即可入園，單買湯瑪士設施票最划算。',
-        sos: {
-          hasNursingRoom: true,
-          hasHotWater70: true,
-          hasDiaperTable: true,
-          dadCanEnter: true,
-          hasCleanToilet: true,
-          floorNote: '湯瑪士餐廳旁 1F 專屬「Baby Center」',
-          testedNote: '提供 70°C 調乳熱水、微波爐可加熱副食品，爸爸可陪同進入換尿布區。'
-        },
-        updatedAt: ts,
-        deleted: false
-      },
-      {
-        id: 'pin_nishimatsuya',
-        name: '西松屋 富士吉田店',
-        category: 'baby_store',
-        lat: 35.4793,
-        lng: 138.8076,
-        mapCode: '161 217 485*77',
-        address: '山梨県富士吉田市上吉田東2-1-25',
-        notes: '河口湖周邊最大母嬰採買站！尿布、副食品、寶寶防風外套、雨罩、玩具超平價。',
-        sos: {
-          hasNursingRoom: true,
-          hasHotWater70: false,
-          hasDiaperTable: true,
-          dadCanEnter: true,
-          hasCleanToilet: true,
-          floorNote: '賣場深處洗手間旁（1F）',
-          testedNote: '走道寬敞好推車，有換尿布台與哺乳室，但無熱水機建議自備保溫瓶。'
-        },
-        updatedAt: ts,
-        deleted: false
-      },
-      {
-        id: 'pin_akachan_numazu',
-        name: '阿卡將本舖（LaLaport 沼津店）',
-        category: 'baby_store',
-        lat: 35.1157,
-        lng: 138.8394,
-        mapCode: '50 021 384*12',
-        address: '静岡県沼津市東椎路字東荒301-3（3F）',
-        notes: '若往南繞沼津／三島必逛！品項比西松屋更齊全，退稅方便、商場親子設施頂級。',
-        sos: {
-          hasNursingRoom: true,
-          hasHotWater70: true,
-          hasDiaperTable: true,
-          dadCanEnter: true,
-          hasCleanToilet: true,
-          floorNote: 'LaLaport 3F 阿卡將店內 & 各樓層 Baby Room',
-          testedNote: '超高規格育嬰室，70°C 調乳機、身高體重計、微波爐與寬敞尿布台，爸爸可進入。'
-        },
-        updatedAt: ts,
-        deleted: false
-      },
-      {
-        id: 'pin_hotel_kawaguchiko',
-        name: '富士山奶油森之湯溫泉親子飯店',
+        id: 'pin_2027_vacilando',
+        name: 'VACILANDO 富士ヶ嶺（一棟貸し別荘・Day 2–3）',
         category: 'hotel',
-        lat: 35.5122,
-        lng: 138.7745,
-        mapCode: '161 302 254*12',
-        address: '山梨県南都留郡富士河口湖町浅川1165-1',
-        notes: '附設室內溫水泳池、貸切溫泉、投幣洗烘衣機，推開窗就是逆富士湖景！',
-        sos: {
-          hasNursingRoom: true,
-          hasHotWater70: true,
-          hasDiaperTable: true,
-          dadCanEnter: true,
-          hasCleanToilet: true,
-          floorNote: '1F 大廳右側哺乳室 & 餐廳旁無障礙廁所',
-          testedNote: '大廳備有 70°C 調乳熱水，餐廳免費提供寶寶粥與圍兜。'
-        },
+        lat: 35.4295,
+        lng: 138.6062,
+        mapCode: '161 063 412*55',
+        address: '山梨県南都留郡富士河口湖町富士ヶ嶺1110-78',
+        notes: '3/21 10:00 入住 ～ 3/23 14:00 退房。3 房 120㎡、廚房＋BBQ＋免費停車。',
+        sos: { hasNursingRoom: true, hasHotWater70: true, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: '包棟別墅附完整廚房與熱水，隨時泡奶加熱副食品最自在' },
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'pin_houtou',
-        name: 'ほうとう不動 東戀路店（雲朵餺飥麵）',
-        category: 'restaurant',
-        lat: 35.4906,
-        lng: 138.7586,
-        mapCode: '161 241 667*63',
-        address: '山梨県南都留郡富士河口湖町船津東恋路2458',
-        notes: '名建築師保坂猛操刀的純白雲朵屋！室內挑高不怕寶寶吵，推車可直接推到桌邊。',
-        sos: {
-          hasNursingRoom: false,
-          hasHotWater70: false,
-          hasDiaperTable: true,
-          dadCanEnter: true,
-          hasCleanToilet: true,
-          floorNote: '入口側邊乾淨洗手間（1F）',
-          testedNote: '無障礙廁所內建尿布台，爸爸也能放心帶寶寶換。'
-        },
-        updatedAt: ts,
-        deleted: false
-      },
-      {
-        id: 'pin_ashigara_sa',
-        name: 'EXPASA 足柄休息站（上行・超強補給點）',
-        category: 'nearby',
-        lat: 35.3257,
-        lng: 138.9834,
-        mapCode: '50 498 511*22',
-        address: '静岡県駿東郡小山町桑木603-18',
-        notes: '東名高速親子最強中繼站，回東京途中有足湯、美食街與頂級育嬰室。',
-        sos: {
-          hasNursingRoom: true,
-          hasHotWater70: true,
-          hasDiaperTable: true,
-          dadCanEnter: true,
-          hasCleanToilet: true,
-          floorNote: '主建築 1F 資訊台旁「Baby Corner」',
-          testedNote: '24H 開放 70°C 調乳熱水機與寬敞尿布台，爸爸可進入調奶換尿布。'
-        },
-        updatedAt: ts,
-        deleted: false
-      },
-      {
-        id: 'pin_ogino',
-        name: 'OGINO 河口湖大型超市（生鮮＋藥妝）',
-        category: 'nearby',
-        lat: 35.4956,
-        lng: 138.7574,
-        mapCode: '161 242 295*08',
+        id: 'pin_2027_ogino',
+        name: 'OGINO 河口湖店（採買生鮮・副食品・尿布）',
+        category: 'baby_shop',
+        lat: 35.4926,
+        lng: 138.7605,
+        mapCode: '161 241 620*41',
         address: '山梨県南都留郡富士河口湖町船津545-3',
-        notes: '買麝香葡萄、草莓、鮮奶與熟食超便宜！旁邊還有百元店與藥妝，停車免費。',
-        sos: {
-          hasNursingRoom: false,
-          hasHotWater70: false,
-          hasDiaperTable: true,
-          dadCanEnter: true,
-          hasCleanToilet: true,
-          floorNote: '賣場入口右側洗手間（1F）',
-          testedNote: '商場內多功能廁所有尿布台，買完草莓順便換尿布很順路。'
-        },
+        notes: '去 VACILANDO 途中必逛！一次補齊蔬菜、牛奶、草莓、袋裝副食品與尿布。',
+        sos: { hasNursingRoom: false, hasHotWater70: false, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: '1F 賣場洗手間附尿布台，旁有西松屋與 Welcia 藥妝' },
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'pin_wish_swan',
-        name: '山中湖白鳥濱（餵天鵝秘境）',
-        category: 'wishlist',
-        lat: 35.4243,
-        lng: 138.8986,
-        mapCode: '161 131 446*33',
+        id: 'pin_2027_makaino',
+        name: '馬飼野牧場（まかいの牧場・Day 3）',
+        category: 'family_spot',
+        lat: 35.3676,
+        lng: 138.5877,
+        mapCode: '161 004 510*15',
+        address: '静岡県富士宮市内野1327-1',
+        notes: '9:30–17:30，兩寶免費，1–3 月綿羊產羔期！離 VACILANDO 僅 20 分。',
+        sos: { hasNursingRoom: true, hasHotWater70: true, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: '牧場入場處與休憩屋內設有哺乳室、尿布台與泡奶熱水' },
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'pin_2027_kanayama',
+        name: '金山テラス（ふもとっぱら・Day 3 午餐）',
+        category: 'restaurant',
+        lat: 35.3999,
+        lng: 138.5629,
+        mapCode: '161 063 142*66',
+        address: '静岡県富士宮市麓156',
+        notes: '10:00–17:00，餐點 L.O. 14:00！停車 2h ¥500，出發前確認日歸入場規定。',
+        sos: { hasNursingRoom: false, hasHotWater70: false, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: '露營場中央管理棟與餐廳旁有多功能洗手間（較空曠偏涼，建議保溫瓶自備熱水）' },
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'pin_2027_narusawa',
+        name: '鳴沢村活き活き広場＆道の駅なるさわ（Day 4）',
+        category: 'family_spot',
+        lat: 35.4832,
+        lng: 138.6989,
+        mapCode: '161 183 310*28',
+        address: '山梨県南都留郡鳴沢村8531-45',
+        notes: 'Day 4 14:30–16:00 順光拍富士山＋免費草皮放電，鄰近道の駅可吃點心。',
+        sos: { hasNursingRoom: true, hasHotWater70: true, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: '道の駅なるさわ 1F 設有 24H 乾淨廁所、尿布台與休息區熱水' },
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'pin_2027_yamanakako',
+        name: '山中湖 平野の浜＆湖畔住宿區（Day 4）',
+        category: 'hotel',
+        lat: 35.4242,
+        lng: 138.9025,
+        mapCode: '161 134 260*55',
         address: '山梨県南都留郡山中湖村平野',
-        notes: '想帶寶寶近距離看白色天鵝與超大富士山合照！湖邊販賣機有賣飼料。',
-        sos: {
-          hasNursingRoom: false,
-          hasHotWater70: false,
-          hasDiaperTable: false,
-          dadCanEnter: false,
-          hasCleanToilet: true,
-          floorNote: '停車場旁公共洗手間',
-          testedNote: '戶外湖畔較簡便，建議換尿布改到車上或開車 5 分鐘至森之驛。'
-        },
+        notes: 'Day 2 直達可順停 20 分拍富士山；Day 4 住 1 晚看夕陽與清晨散步（用一晚小包）。',
+        sos: { hasNursingRoom: false, hasHotWater70: false, hasDiaperTable: false, dadCanEnter: false, hasCleanToilet: true, floorNote: '湖畔公廁較簡易，育嬰室與熱水在住宿房內處理最舒適' },
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'pin_2027_toymuseum',
+        name: '富士山木のおもちゃ美術館（Day 5・御殿場）',
+        category: 'family_spot',
+        lat: 35.3183,
+        lng: 138.8622,
+        mapCode: '50 385 740*11',
+        address: '静岡県御殿場市印野1388-1（富士山樹空の森內）',
+        notes: '10:00–16:00（15:30 最後入館），每週二休館（3/24 週三營業）；Asoview 先買票，Elio 需票、Milo 免費。',
+        sos: { hasNursingRoom: true, hasHotWater70: true, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: '館內專設親子哺乳室、尿布台、調乳熱水與寶寶爬行空間（設施極新）' },
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'pin_2027_chichibunomiya',
+        name: '御殿場 秩父宮記念公園（枝垂櫻加碼選項）',
+        category: 'recommended',
+        lat: 35.2913,
+        lng: 138.9472,
+        mapCode: '50 347 166*22',
+        address: '静岡県御殿場市東田中1507-7',
+        notes: '若 2027 花期偏早，Day 5 逛完木頭美術館可順路加碼看古民家枝垂櫻。',
+        sos: { hasNursingRoom: false, hasHotWater70: false, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: '管理棟旁無障礙廁所附尿布台' },
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'pin_2027_negishi',
+        name: '橫濱・根岸森林公園（Day 5 & Day 7 主場賞櫻）',
+        category: 'family_spot',
+        lat: 35.4241,
+        lng: 139.6356,
+        mapCode: '8 587 424*28',
+        address: '神奈川県横浜市中区根岸台1-3',
+        notes: '染井吉野櫻名所！3/24 先看花況、3/26 較近滿開可從 OMO5 搭計程車 15 分再訪。',
+        sos: { hasNursingRoom: false, hasHotWater70: false, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: '森林咖啡屋與園區洗手間附尿布台，建議自備 70°C 保溫瓶' },
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'pin_2027_omo5',
+        name: 'OMO5 横浜馬車道 by 星野リゾート（Day 5–7）',
+        category: 'hotel',
+        lat: 35.4508,
+        lng: 139.6365,
+        mapCode: '8 647 851*44',
+        address: '神奈川県横浜市中区北仲通5-57-2',
+        notes: '馬車道站 2a 出口直結、1F 有 LINCOS 超市、全房型附廚房與洗烘衣機（無停車場）。',
+        sos: { hasNursingRoom: true, hasHotWater70: true, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: '房內附完整廚房、快煮壺、洗烘衣機與浴廁分離洗い場，帶雙寶住超舒服' },
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'pin_2027_anpanman',
+        name: '橫濱麵包超人兒童博物館（Day 6）',
+        category: 'family_spot',
+        lat: 35.4646,
+        lng: 139.6279,
+        mapCode: '8 737 224*55',
+        address: '神奈川県横浜市西区みなとみらい6-2-9',
+        notes: '2027-02-25 10:00 JST 搶 3/25 日時指定票！3F 改裝至 4/15，2F 與 1F 照常、當日可再入館。',
+        sos: { hasNursingRoom: true, hasHotWater70: true, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: '1F 商場與 2F 館內皆有頂級育嬰室、70°C 調乳機、尿布台（爸爸可進）與幼兒廁所' },
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'pin_2027_skybuilding',
+        name: '橫濱 Sky Building（叙々苑 28F・寶可夢中心 8F）',
+        category: 'mall',
+        lat: 35.4644,
+        lng: 139.6248,
+        mapCode: '8 737 188*22',
+        address: '神奈川県横浜市西区高島2-19-12',
+        notes: 'Day 6 午餐 28F 叙々苑＋下午 8F 寶可夢中心橫濱，同棟電梯直達不吹風。',
+        sos: { hasNursingRoom: true, hasHotWater70: true, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: 'マルイシティ橫濱 4F／8F 設有獨立育嬰室、調乳熱水與乾淨廁所' },
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'pin_2027_shinko',
+        name: 'カップヌードルミュージアムパーク（新港パーク・摩天輪櫻花）',
+        category: 'want',
+        lat: 35.456411,
+        lng: 139.637854,
+        mapCode: '',
+        address: '神奈川県横浜市中区新港2-7（35.456411, 139.637854）',
+        notes: 'Carol 指定必拍點！Day 7（3/26）17:50 日落黃金時刻拍櫻花＋摩天輪點燈，順走汽車道與さくら通り。',
+        sos: { hasNursingRoom: true, hasHotWater70: true, hasDiaperTable: true, dadCanEnter: true, hasCleanToilet: true, floorNote: '緊鄰泡麵博物館與橫濱 Hammerhead（館內 1F/2F 有五星級育嬰室與 70°C 熱水）' },
         updatedAt: ts,
         deleted: false
       }
@@ -1165,55 +1530,125 @@ export function createDemoState() {
 
     accommodation: [
       {
-        id: 'hotel_1',
-        name: '富士山奶油森之湯溫泉親子飯店',
-        jpName: '富士山クリーム森の湯リゾート 河口湖',
-        nights: 'Day 1 – Day 3（2 晚）',
-        bookingRef: 'AGD-88392041',
-        checkIn: `${startDate} 15:00`,
-        checkOut: `${addDaysStr(16)} 11:00`,
-        freeCancelDate,
-        address: '山梨県南都留郡富士河口湖町浅川1165-1',
-        phone: '0555-72-0011',
-        mapCode: '161 302 254*12',
-        wifiSsid: 'FujiCream_Guest_5G',
-        wifiPass: 'fuji3776stay',
+        id: 'hotel_makuhari',
+        name: '幕張 Airbnb（海濱幕張周邊）',
+        jpName: '海浜幕張エリア Airbnb',
+        nights: 'Day 1（3/20–3/21・1 晚）',
+        stayHint: '成田開車 45 分即達・隔天早起逛好市多幕張超順',
+        bookingRef: '待填入訂房編號',
+        checkIn: '2027-03-20 16:00',
+        checkOut: '2027-03-21 09:30',
+        freeCancelDate: '2027-03-10',
+        address: '千葉県千葉市美浜区（待補房東確切地址）',
+        phone: '',
+        mapCode: '',
+        wifiSsid: '',
+        wifiPass: '',
         facilities: {
-          pool: true,          // 勾選有泳池 → 自動觸發智慧建議（泳衣、防水尿布、泳圈等）
-          onsen: true,         // 勾選有溫泉 → 建議溫泉小提袋與乳液
-          laundry: true,       // 勾選有洗烘衣機 → 建議洗衣球、減少換洗衣物
-          babyCrib: true,
-          bedGuard: true,
-          babyTub: true,
-          sterilizer: false,   // 未提供消毒鍋 → 自動建議拋棄式奶瓶／消毒錠
+          pool: false,
+          onsen: false,
+          laundry: true,
+          babyCrib: false,
+          bedGuard: false,
+          babyTub: false,
+          sterilizer: false,
           kettleMicrowave: true
         },
         nearby5min: {
-          convenience: 'Lawson 河口湖淺川店（開車 2 分鐘，24H 營業）',
-          supermarket: 'OGINO 河口湖超市＆Welcia 藥妝（開車 5 分鐘）',
-          parking: '飯店門口免費平面停車格（免移車好搬推車）',
-          pediatric: '富士吉田市立醫院 夜間急診（開車 12 分鐘・0555-22-4111）'
+          convenience: '海濱幕張站周邊 24H 便利商店（步行／開車 3 分）',
+          supermarket: '好市多幕張倉庫店＆AEON Mall 幕張新都心（開車 5 分）',
+          parking: '確認房東提供之免費停車格或鄰近平面停車場',
+          pediatric: '千葉市立海浜病院 夜間急診（開車 8 分）'
         },
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'hotel_2',
-        name: '御殿場富士景觀溫泉渡假飯店',
-        jpName: 'ホテルクラッド 御殿場（HOTEL CLAD）',
-        nights: 'Day 3 – Day 5（2 晚）',
-        bookingRef: 'BKG-55219408',
-        checkIn: `${addDaysStr(16)} 15:00`,
-        checkOut: `${endDate} 10:00`,
-        freeCancelDate: addDaysStr(11),
-        address: '静岡県御殿場市深沢2839-1',
-        phone: '0550-81-0321',
-        mapCode: '50 403 335*44',
-        wifiSsid: 'CLAD_FujiView',
-        wifiPass: 'gotemba2026',
+        id: 'hotel_vacilando',
+        name: 'VACILANDO（富士ヶ嶺 一棟貸し別荘）',
+        jpName: 'VACILANDO 富士ヶ嶺（貸別荘）',
+        nights: 'Day 2 – Day 4（3/21–3/23・2 晚）',
+        stayHint: '10:00 入住 / 14:00 退房・3 房 120㎡ 廚房＋BBQ・免費停車',
+        bookingRef: '已確認（補填訂房編號）',
+        checkIn: '2027-03-21 10:00',
+        checkOut: '2027-03-23 14:00',
+        freeCancelDate: '2027-03-07',
+        address: '山梨県南都留郡富士河口湖町富士ヶ嶺1110-78',
+        phone: '',
+        mapCode: '161 063 412*55',
+        wifiSsid: '',
+        wifiPass: '',
+        facilities: {
+          pool: false,
+          onsen: false,
+          laundry: true,
+          babyCrib: false,
+          bedGuard: false,
+          babyTub: false,
+          sterilizer: false,
+          kettleMicrowave: true
+        },
+        nearby5min: {
+          convenience: '抵達前先在富士吉田／河口湖沿線補給（別墅周圍較靜謐）',
+          supermarket: 'OGINO 河口湖店＆MaxValu 富士河口湖店（入住前先買齊 BBQ 食材）',
+          parking: '別墅專屬免費停車（門口卸貨好市多大採買超輕鬆）',
+          pediatric: '富士吉田市立醫院 夜間急診（開車約 25 分・0555-22-4111）'
+        },
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'hotel_yamanakako',
+        name: '山中湖湖畔住宿（平野／旭日丘一帶）',
+        jpName: '山中湖 平野・旭日丘エリア宿泊',
+        nights: 'Day 4 – Day 5（3/23–3/24・1 晚）',
+        stayHint: '只住 1 晚・準備「一晚小包」減少開箱・步行可達湖畔',
+        bookingRef: '待選定填入',
+        checkIn: '2027-03-23 16:00',
+        checkOut: '2027-03-24 10:30',
+        freeCancelDate: '2027-03-14',
+        address: '山梨県南都留郡山中湖村平野／旭日丘（待選定地址）',
+        phone: '',
+        mapCode: '161 134 260*55',
+        wifiSsid: '',
+        wifiPass: '',
         facilities: {
           pool: false,
           onsen: true,
+          laundry: false,
+          babyCrib: false,
+          bedGuard: false,
+          babyTub: false,
+          sterilizer: false,
+          kettleMicrowave: true
+        },
+        nearby5min: {
+          convenience: '7-Eleven 山中湖平野店（開車 3 分，24H）',
+          supermarket: 'OGINO 山中湖店（開車 6 分）',
+          parking: '住宿免費平面停車（隔天往御殿場木頭美術館僅 30 分）',
+          pediatric: '富士吉田市立醫院 夜間急診（開車 20 分・0555-22-4111）'
+        },
+        updatedAt: ts,
+        deleted: false
+      },
+      {
+        id: 'hotel_omo5',
+        name: 'OMO5 横浜馬車道 by 星野リゾート',
+        jpName: 'OMO5横浜馬車道 by 星野リゾート',
+        nights: 'Day 5 – Day 8（3/24–3/27・3 晚）',
+        stayHint: '馬車道站 2a 直結・全房型廚房＆洗烘衣機・1F LINCOS 超市・無停車場',
+        bookingRef: '待訂房填入（預約免費嬰兒床）',
+        checkIn: '2027-03-24 15:00',
+        checkOut: '2027-03-27 09:30',
+        freeCancelDate: '2027-03-17',
+        address: '神奈川県横浜市中区北仲通5-57-2',
+        phone: '',
+        mapCode: '8 647 851*44',
+        wifiSsid: '',
+        wifiPass: '',
+        facilities: {
+          pool: false,
+          onsen: false,
           laundry: true,
           babyCrib: true,
           bedGuard: false,
@@ -1222,10 +1657,10 @@ export function createDemoState() {
           kettleMicrowave: true
         },
         nearby5min: {
-          convenience: '7-Eleven 御殿場深澤店（開車 3 分鐘，24H）',
-          supermarket: '御殿場 Premium Outlets & MaxValu 超市（步行 3 分 / 開車 6 分）',
-          parking: '住客免費平面停車場（連通木之花之湯溫泉）',
-          pediatric: '御殿場救急醫療中心（夜間小兒對應・開車 10 分・0550-83-1111）'
+          convenience: '馬車道站直結 24H 便利商店（電梯下樓 1 分鐘）',
+          supermarket: '同棟 1F「LINCOS 橫濱北仲店」精品超市（買牛奶水果副食品超近！）',
+          parking: '飯店無專用停車場（3/24 抵達即於橫濱異地還車，3/27 改搭包車送機）',
+          pediatric: '橫濱市夜間急病中心・櫻木町站旁（步行／計程車 5 分・045-212-3535）'
         },
         updatedAt: ts,
         deleted: false
@@ -1234,67 +1669,54 @@ export function createDemoState() {
 
     restaurants: [
       {
-        id: 'rest_1',
-        name: 'ほうとう不動 東戀路店',
-        area: '河口湖',
-        tags: ['兒童餐椅', '附設停車場', '推車可入內', '免久候'],
-        mustOrder: '不動招牌蔬菜餺飥麵（南瓜湯底清甜）、手作豆皮壽司',
-        queueTip: '11:00 開門即到或 14:00 後離峰幾乎免排隊；店內位子超過 200 席翻桌快。',
-        mapCode: '161 241 667*63',
-        address: '山梨県南都留郡富士河口湖町船津東恋路2458',
+        id: 'rest_2027_1',
+        name: '叙々苑 横浜スカイビル 28F',
+        area: '橫濱站東口（Day 6）',
+        mustOrder: '商業午餐燒肉套餐（CP 值最高）、壺漬牛五花、石鍋拌飯',
+        queueTip: '出發前 1 個月務必事先訂位，並主動備註帶 2 位幼童（詢問兒童椅或包廂）；與 8F 寶可夢中心同棟！',
+        mapCode: '8 737 188*22',
+        address: '神奈川県横浜市西区高島2-19-12 横浜スカイビル 28F',
         favorite: true,
+        tags: ['兒童餐椅', '榻榻米／包廂', '推車可入內', '免久候'],
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'rest_2',
-        name: '甲州ほうとう小作 河口湖店',
-        area: '河口湖',
-        tags: ['兒童餐椅', '榻榻米／包廂', '附設停車場', '有兒童餐'],
-        mustOrder: '南瓜餺飥、豬肉餺飥、炸公魚（ワカサギ）',
-        queueTip: '超寬敞榻榻米座位區，小寶寶可以脫鞋坐地上超自在！建議 11:15 前抽號碼牌。',
-        mapCode: '161 242 548*40',
-        address: '山梨県南都留郡富士河口湖町船津1638-1',
+        id: 'rest_2027_2',
+        name: '金山テラス（ふもとっぱら場內咖啡）',
+        area: '朝霧高原・富士ヶ嶺（Day 3）',
+        mustOrder: '鹿肉漢堡／高原豬肉料理、富士山景觀露台咖啡與甜點',
+        queueTip: '餐點最後點餐 L.O. 14:00！務必 12:30–13:00 前抵達點餐；出發前確認非露營客日歸入場方式。',
+        mapCode: '161 063 142*66',
+        address: '静岡県富士宮市麓156 ふもとっぱら場內',
         favorite: true,
+        tags: ['附設停車場', '推車可入內'],
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'rest_3',
-        name: 'ITADAKI TERRACE（御殿場 Outlet 美食廣場）',
-        area: '御殿場',
+        id: 'rest_2027_3',
+        name: '道の駅なるさわ 輕食＆在地餐飲',
+        area: '鳴沢村（Day 4）',
+        mustOrder: '鳴沢高原霜淇淋、手作飯糰、烏龍麵（方便分給 Elio 吃）',
+        queueTip: '緊鄰鳴沢村活き活き広場，14:30 拍完順光富士山可直接補給點心與換尿布。',
+        mapCode: '161 183 310*28',
+        address: '山梨県南都留郡鳴沢村8531-45',
+        favorite: false,
         tags: ['兒童餐椅', '附設停車場', '推車可入內', '有兒童餐', '免久候'],
-        mustOrder: '靜岡さわやか風漢堡排、親子烏龍麵、富士山海鮮丼',
-        queueTip: '專設「親子矮沙發座區」＋旁邊就是五星育嬰室！11:30 前入座視野看富士山無敵。',
-        mapCode: '50 403 275*17',
-        address: '静岡県御殿場市深沢1312 Hill Side',
-        favorite: false,
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'rest_4',
-        name: '炭焼きレストランさわやか（御殿場 Outlet 店）',
-        area: '御殿場',
-        tags: ['兒童餐椅', '附設停車場', '推車可入內', '有兒童餐'],
-        mustOrder: '拳頭漢堡排（げんこつハンバーグ，給小孩吃可請店員全熟）、兒童餐附贈小玩具',
-        queueTip: '超熱門！09:00 抵達 Outlet 先直奔發券機抽整理券，手機掃 QR 看叫號再去逛街。',
-        mapCode: '50 403 275*17',
-        address: '静岡県御殿場市深沢1312 Hill Side',
+        id: 'rest_2027_4',
+        name: '麵包超人博物館 1F 美食廣場＆果醬爺爺麵包工場',
+        area: '橫濱港未來（Day 6）',
+        mustOrder: '角色造型麵包（麵包超人紅豆、細菌人）、兒童烏龍麵餐',
+        queueTip: '1F 免費商場區 10:00 營業，建議上午玩完 2F 前先買好造型麵包當 Elio 點心！',
+        mapCode: '8 737 224*55',
+        address: '神奈川県横浜市西区みなとみらい6-2-9',
         favorite: true,
-        updatedAt: ts,
-        deleted: false
-      },
-      {
-        id: 'rest_5',
-        name: '湖波（Konami）河口湖畔家常定食',
-        area: '河口湖',
-        tags: ['兒童餐椅', '榻榻米／包廂', '附設停車場', '免久候'],
-        mustOrder: '綜合天婦羅定食、炸蝦飯、熱烏龍麵',
-        queueTip: '面湖第一排景觀，有和室榻榻米座不怕小孩坐不住，長輩小孩都喜歡。',
-        mapCode: '161 302 015*22',
-        address: '山梨県南都留郡富士河口湖町浅川367-1',
-        favorite: false,
+        tags: ['兒童餐椅', '推車可入內', '有兒童餐'],
         updatedAt: ts,
         deleted: false
       }
@@ -1302,105 +1724,106 @@ export function createDemoState() {
 
     shoppingPlaces: [
       {
-        id: 'shop_place_1',
-        name: '御殿場 Premium Outlets',
-        type: 'Outlet 百貨',
-        area: '御殿場',
-        nursingGrade: '★★★★★（三區皆有，Hill Side 最新附微波爐）',
-        hotWater: '70°C 以上專用調乳機（爸爸可進入）',
-        strollerRental: '免費租借（Information Center，押金免／依現場數量）',
-        taxFree: '多數品牌店內滿 ¥5,000 直接免稅（結帳出示護照正本）',
-        parkingRule: '全場免費停車（不限時）',
-        mapCode: '50 403 275*17',
-        address: '静岡県御殿場市深沢1312',
+        id: 'shop_2027_1',
+        name: '好市多幕張倉庫店（Costco Makuhari）',
+        type: '大包裝採買（Day 1 晚 / Day 2 早）',
+        area: '海濱幕張',
+        nursingGrade: '★★★☆☆（賣場洗手間附尿布台；旁 AEON Mall 為五星級育嬰室）',
+        hotWater: '建議於隔壁 AEON Mall 育嬰室裝 70°C 熱水',
+        strollerRental: '賣場提供雙人兒童座位大型購物推車（Elio＋Milo 可坐）',
+        taxFree: '台灣好市多實體／電子會員卡日本通用；部分商品無退稅',
+        parkingRule: '附設大型免費停車場（週日 10:00 前到最順）',
+        mapCode: '6 520 744*36',
+        address: '千葉県千葉市美浜区豊砂1-4',
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'shop_place_2',
-        name: '西松屋 富士吉田店',
-        type: '母嬰用品店',
-        area: '河口湖／富士吉田',
-        nursingGrade: '★★★☆☆（簡約哺乳室＋尿布台）',
-        hotWater: '無調乳熱水機（建議自備保溫瓶）',
-        strollerRental: '提供附嬰兒座椅的購物推車免費使用',
-        taxFree: '無退稅（但價格已極度親民，衣服常 ¥399–¥899）',
-        parkingRule: '店門口平面停車場全程免費',
-        mapCode: '161 217 485*77',
-        address: '山梨県富士吉田市上吉田東2-1-25',
+        id: 'shop_2027_2',
+        name: '富士吉田／河口湖超市（OGINO・MaxValu）',
+        type: '生鮮＆副食品補給（Day 2）',
+        area: '河口湖・富士吉田',
+        nursingGrade: '★★★☆☆（賣場洗手間附尿布台）',
+        hotWater: '無專設調乳機，請自備保溫瓶',
+        strollerRental: '入口免費借用超市嬰兒推車',
+        taxFree: '日常食品不退稅，鄰近藥妝店滿 ¥5,000 可退稅',
+        parkingRule: '大型平面免費停車場',
+        mapCode: '161 241 620*41',
+        address: '山梨県南都留郡富士河口湖町船津545-3',
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'shop_place_3',
-        name: 'LaLaport 沼津（阿卡將本舖 Akachan Honpo）',
-        type: '大型百貨＋母嬰專賣',
-        area: '沼津（富士南側）',
-        nursingGrade: '★★★★★（3F 阿卡將內＆全館多處頂級育嬰室）',
-        hotWater: '70°C 調乳熱水器＋溫水洗手台＋微波爐',
-        strollerRental: '免費借用可愛角色推車（投 ¥100 歸還退幣）',
-        taxFree: '阿卡將與多數專櫃滿 ¥5,000 退稅（3F 指定櫃檯／店內）',
-        parkingRule: '平日免費、假日消費折抵最高免費 4–5 小時',
-        mapCode: '50 021 384*12',
-        address: '静岡県沼津市東椎路字東荒301-3',
+        id: 'shop_2027_3',
+        name: 'LINCOS 超市（OMO5 横浜馬車道 1F）',
+        type: '飯店樓下生活補給（Day 5–7）',
+        area: '橫濱馬車道',
+        nursingGrade: '★★★★★（搭電梯直回飯店房間最方便）',
+        hotWater: 'OMO5 全房型附廚房與快煮壺',
+        strollerRental: '免租，自家推車電梯直下 1F',
+        taxFree: '日常生鮮超市不退稅',
+        parkingRule: '無需開車，住客電梯直達',
+        mapCode: '8 647 851*44',
+        address: '神奈川県横浜市中区北仲通5-57-2 1F',
         updatedAt: ts,
         deleted: false
       },
       {
-        id: 'shop_place_4',
-        name: '河口湖 BELL 購物中心（超商＋藥妝＋童裝）',
-        type: '在地商場',
-        area: '河口湖',
-        nursingGrade: '★★★★☆（2F 設有育嬰室與尿布台）',
-        hotWater: '2F 育嬰室附調乳用熱水',
-        strollerRental: '1F 入口提供購物嬰兒推車',
-        taxFree: '部分藥妝與服飾店支援免稅',
-        parkingRule: '大型平面停車場免費停車',
-        mapCode: '161 241 885*66',
-        address: '山梨県南都留郡富士河口湖町船津2986',
+        id: 'shop_2027_4',
+        name: '橫濱 Sky Building（寶可夢中心 8F）＆港未來商場',
+        type: '親子百貨＆戰利品（Day 6–7）',
+        area: '橫濱站・港未來',
+        nursingGrade: '★★★★★（4F/8F 及 World Porters／Hammerhead 皆有頂級育嬰室）',
+        hotWater: '70°C 調乳熱水機＋微波爐＋獨立哺乳間',
+        strollerRental: '商場服務台提供免費推車租借',
+        taxFree: '滿 ¥5,000 可於專櫃或退稅櫃檯辦理免稅',
+        parkingRule: '橫濱期間不開車，馬車道／櫻木町電車與步行最順',
+        mapCode: '8 737 188*22',
+        address: '神奈川県横浜市西区高島2-19-12',
         updatedAt: ts,
         deleted: false
       }
     ],
 
     shoppingList: [
-      { id: 'buy_1', name: 'Pampers / Merries 拉拉褲尿布（當地用 1 包）', category: '寶寶補給', qty: 1, priceJpy: 1580, bought: false, note: '西松屋第一晚買', updatedAt: ts, deleted: false },
-      { id: 'buy_2', name: '和光堂／貝親 寶寶副食品調理包（無肉款）', category: '寶寶補給', qty: 6, priceJpy: 160, bought: false, note: '外出餐廳加熱超方便', updatedAt: ts, deleted: false },
-      { id: 'buy_3', name: '明治 Q 貝樂樂 Q 塊狀奶粉（外出條裝）', category: '寶寶補給', qty: 2, priceJpy: 680, bought: false, note: '藥妝店或西松屋補貨', updatedAt: ts, deleted: false },
-      { id: 'buy_4', name: '寶寶防風刷毛外套／連帽斗篷', category: '童裝戰利品', qty: 1, priceJpy: 1980, bought: false, note: '西松屋 / Miki House Outlet', updatedAt: ts, deleted: false },
-      { id: 'buy_5', name: '貝親牙刷、幼兒防蛀凝膠＆零食米餅', category: '寶寶補給', qty: 3, priceJpy: 450, bought: false, note: '阿卡將或藥妝店', updatedAt: ts, deleted: false },
-      { id: 'buy_6', name: '富士山造型餅乾＆山梨麝香葡萄果凍（伴手禮）', category: '伴手禮', qty: 3, priceJpy: 1200, bought: false, note: '休息站或羽田免稅店買', updatedAt: ts, deleted: false }
+      { id: 'buy_2027_1', name: '【好市多幕張】BBQ 和牛／豬肉烤肉大包裝', category: '好市多幕張', qty: 2, priceJpy: 3500, bought: false, note: 'Day 2 晚餐 VACILANDO 別墅 BBQ（台灣會員卡通用）', updatedAt: ts, deleted: false },
+      { id: 'buy_2027_2', name: '【好市多幕張】可頌／餐包＋瓶裝水與飲料箱', category: '好市多幕張', qty: 2, priceJpy: 1200, bought: false, note: 'Day 2–4 別墅早餐與車上補給', updatedAt: ts, deleted: false },
+      { id: 'buy_2027_3', name: '【富士超市】新鮮蔬菜、牛奶、草莓、雞蛋、烤肉醬', category: '富士超市', qty: 1, priceJpy: 3500, bought: false, note: 'Ogino / MaxValu 一次買齊生鮮食材', updatedAt: ts, deleted: false },
+      { id: 'buy_2027_4', name: '【富士超市／藥妝】袋裝嬰兒副食品（Milo 7m＋Elio 調理包）', category: '寶寶補給', qty: 10, priceJpy: 160, bought: false, note: '日本當地買袋裝副食品，台灣行李可少帶', updatedAt: ts, deleted: false },
+      { id: 'buy_2027_5', name: '【富士超市／藥妝】尿布（Elio 尺寸＋Milo 尺寸各 1 包）', category: '寶寶補給', qty: 2, priceJpy: 1580, bought: false, note: '當地買現拆現用，省行李箱空間', updatedAt: ts, deleted: false },
+      { id: 'buy_2027_6', name: '【OMO5 1F LINCOS】橫濱 3 晚早餐水果、優格與鮮奶', category: '橫濱補給', qty: 1, priceJpy: 2000, bought: false, note: '3/24 入住後搭電梯下樓買', updatedAt: ts, deleted: false },
+      { id: 'buy_2027_7', name: '【橫濱戰利品】麵包超人周邊＆寶可夢中心限定商品', category: '童裝戰利品', qty: 1, priceJpy: 8000, bought: false, note: 'Day 6 麵包超人 1F＋Sky Building 8F 寶可夢中心', updatedAt: ts, deleted: false }
     ],
 
     packingList: [
       // 自駕與出國證件
-      { id: 'pack_1', text: '全家人護照正本（效期 6 個月以上）', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_2', text: '台灣汽車駕照「正本」', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_3', text: '台灣駕照「日文譯本」（監理所申請）', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_4', text: 'Visit Japan Web QR Code 離線截圖', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_5', text: '海外高回饋實體信用卡（租車＆加油用）＋日幣現金', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_6', text: '手機車用支架＆點菸器雙孔快充線', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false },
-      // 寶寶專屬
-      { id: 'pack_7', text: '奶粉分裝盒／Q 貝塊狀奶粉（前 2 天份）', category: 'baby', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_8', text: '奶瓶 × 3＋保溫瓶（裝 70°C 調乳熱水）', category: 'baby', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_9', text: '折疊輕便推車＋推車掛勾＋收納袋', category: 'baby', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_10', text: '尿布（搭機與首日份約 10 片）＋屁屁膏＋濕紙巾', category: 'baby', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_11', text: '寶寶常備藥（退燒藥水、耳溫槍、過敏藥、防蚊貼）', category: 'baby', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_12', text: '車上安撫玩具、貼紙書、最愛安撫巾與小餅乾', category: 'baby', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_13', text: '食物剪刀、矽膠圍兜、吸管水杯', category: 'baby', checked: false, updatedAt: ts, deleted: false },
-      // 共同必帶
-      { id: 'pack_14', text: '日本 eSIM / 漫遊開通確認＆行動電源', category: 'shared', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_15', text: '輕量摺疊購物袋（日本超市／藥妝需自備）', category: 'shared', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_16', text: '成人常備藥（止痛藥、腸胃藥、暈車藥、OK繃）', category: 'shared', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_1', text: '一家四口護照正本（Elio、Milo 效期確認）', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_2', text: '台灣汽車駕照「正本」＋「日文譯本」（非國際駕照）', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_3', text: '台灣好市多會員卡（日本好市多幕張倉庫店通用！）', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_4', text: 'Visit Japan Web QR Code＋Asoview / 麵包超人門票截圖', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_5', text: '海外高回饋實體信用卡（好市多限 Mastercard／租車＆加油）＋日幣現金', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_6', text: '手機車用支架＆點菸器雙孔快充線（Day 1–5 自駕用）', category: 'docs_drive', checked: false, updatedAt: ts, deleted: false },
+      // 雙寶專屬（Elio 1y11m + Milo 7m）
+      { id: 'pack_2027_7', text: '【Milo 7m】奶粉分裝／Q 貝塊狀奶粉＋奶瓶 × 3＋保溫瓶（70°C 熱水）', category: 'baby', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_8', text: '【雙寶尿布】搭機與前 1.5 天份（Elio＋Milo 兩種尺寸）＋屁屁膏＋濕紙巾', category: 'baby', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_9', text: '推車＋防風保暖罩／雨罩（富士ヶ嶺清晨 0–5°C ＆ 橫濱海風必備）＋背巾（Milo 用）', category: 'baby', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_10', text: '【雙寶保暖】發熱衣、刷毛中層、防風連帽羽絨外套、毛帽、推車小毛毯', category: 'baby', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_11', text: '食物剪刀、矽膠圍兜 × 2、吸管水杯（Elio）、軟湯匙（Milo）', category: 'baby', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_12', text: '雙寶常備藥（退燒藥水、耳溫槍、過敏藥、益生菌、保濕乳液）', category: 'baby', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_13', text: '車上＆飛機安撫組（貼紙書、小車、米餅、安撫巾、奶嘴夾）', category: 'baby', checked: false, updatedAt: ts, deleted: false },
+      // 共同必帶（針對 4 次換宿與別墅／OMO5 洗衣）
+      { id: 'pack_2027_14', text: '【換宿神器】「一晚小包」輕便手提袋（Day 1 幕張＆Day 4 山中湖免開大行李箱！）', category: 'shared', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_15', text: '洗衣球 5–6 顆（VACILANDO 與 OMO5 全房型附洗濯乾燥機，衣物帶 4 天份即可）', category: 'shared', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_16', text: '保冷袋／大容量折疊購物袋（好市多幕張＋Ogino 買生鮮食材搬進別墅用）', category: 'shared', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_17', text: '日本 eSIM 確認、行動電源、輕便折疊傘與暖暖包', category: 'shared', checked: false, updatedAt: ts, deleted: false },
       // 老公
-      { id: 'pack_17', text: '太陽眼鏡（富士山晴天自駕必備防眩光）', category: 'husband', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_18', text: '好走防滑運動鞋與換洗衣物', category: 'husband', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_18', text: '太陽眼鏡（富士山晴天自駕防眩光）、防風外套、好走防滑鞋', category: 'husband', checked: false, updatedAt: ts, deleted: false },
       // 老婆
-      { id: 'pack_19', text: '高保濕保養品、護唇膏、護手霜（日本極乾燥）', category: 'wife', checked: false, updatedAt: ts, deleted: false },
-      { id: 'pack_20', text: '隨身斜背媽媽包（放護照、濕紙巾與手機）', category: 'wife', checked: false, updatedAt: ts, deleted: false }
+      { id: 'pack_2027_19', text: '高保濕保養品、護唇膏、護手霜＋好搭拍櫻花的淺色防風外套', category: 'wife', checked: false, updatedAt: ts, deleted: false },
+      { id: 'pack_2027_20', text: '隨身斜背媽媽包（放護照、雙寶濕紙巾、手機與會員卡）', category: 'wife', checked: false, updatedAt: ts, deleted: false }
     ],
 
-    smartPackingDismissed: [], // 紀錄使用者點擊「忽略」的智慧推薦 ID
+    smartPackingDismissed: [],
     routePlanner: createDemoRoutePlanner(ts),
     integrations: loadLocalIntegrations(),
     sakuraTracker: createDefaultSakuraTracker(ts),
@@ -1409,188 +1832,97 @@ export function createDemoState() {
 }
 
 /**
- * 產生示範「行程預排樹枝圖（動態多方案 Plan A / B / C / D...）」分支決策資料
+ * 產生「2027 富士・橫濱」真實條件式預排決策分支（Day 2 南足柄早櫻 vs 直達；Day 5/7 橫濱賞櫻彈性）
  */
 export function createDemoRoutePlanner(ts = nowIso()) {
   return {
     id: 'planner_main',
     updatedAt: ts,
-    appliedLabel: '富士山晴天絕景 (Plan A) ＋ 御殿場 Outlet 經典 (Plan A)',
+    appliedLabel: 'Day 2 採買直達 VACILANDO (Plan A) ＋ 橫濱彈性賞櫻 (Plan A)',
     appliedAt: ts,
-    trunkTitle: 'Day 1 主幹出發（共用固定路線）',
-    trunkSubtitle: '羽田取車 → 海老名 SA 補給 → 西松屋買尿布 → 入住河口湖飯店',
+    trunkTitle: 'Day 1 成田抵幕張 → Day 3–4 富士ヶ嶺＆山中湖固定動線',
+    trunkSubtitle: '3/20 成田取車住幕張；核心彈性在「Day 2 是否繞南足柄早櫻」與「Day 5/7 橫濱＆御殿場賞櫻節奏」',
     branches: [
       {
-        id: 'branch_fuji_weather',
+        id: 'branch_day2_sakura',
         afterDay: 1,
-        targetDays: [2, 3],
-        decisionTitle: 'Day 1 結束後・富士山能見度與主題分岔點',
-        decisionSubtitle: '可自由增減 Plan A / B / C / D…，左右手滑或點擊膠囊快速切換',
-        selectedPlanId: 'plan_fuji_a',
+        targetDays: [2],
+        decisionTitle: 'Day 2（3/21 日）南足柄早櫻條件式決策',
+        decisionSubtitle: '出發前依 3/15 櫻花總結與當日天氣二選一：花況好＋晴天就繞南足柄，否則直達 VACILANDO',
+        selectedPlanId: 'plan_d2_direct',
         updatedAt: ts,
         deleted: false,
         plans: [
           {
-            id: 'plan_fuji_a',
+            id: 'plan_d2_direct',
             code: 'Plan A',
-            title: '☀️ 富士山晴天絕景方案',
-            badge: '露臉率 ≥ 50% 首選',
+            title: '🛒 好市多採買直達 VACILANDO（輕鬆 3h）',
+            badge: '花況普通／陰雨首選',
             colorTag: '#E8927C',
-            days: [2, 3],
-            downstreamPath: 'Day 2 大石公園＋湯瑪士樂園 → Day 3 富士野生動物園 → 入住御殿場',
-            summary: '趁晴天早起順光拍富士山與逆富士，下午玩湯瑪士樂園，Day 3 開車進富士野生動物園看動物。',
+            days: [2],
+            downstreamPath: '好市多幕張 → 富士超市買生鮮 → 平野の浜停 20 分 → 13:00–14:00 入住別墅午睡＆BBQ',
+            summary: '總車程約 3 小時最輕鬆！10:00 逛完好市多直奔富士山，下午有充裕時間在 120㎡ 別墅讓雙寶午睡與從容 BBQ。',
             updatedAt: ts,
             items: [
               {
-                day: 2, time: '09:00', title: '河口湖大石公園（富士山湖景散步＆霜淇淋）', category: '親子景點',
-                address: '山梨県南都留郡富士河口湖町大石2585', mapCode: '161 360 444*25', lat: 35.5227, lng: 138.7455,
-                parking: '免費大型平面停車場（早點到免排隊）',
-                notes: '上午順光拍富士山最清楚！步道全平緩推車超順，自然生活館有乾淨廁所與尿布台。',
+                day: 2, time: '09:30', title: '好市多幕張倉庫店（採買別墅 BBQ 肉類、麵包、飲料）', category: '母嬰採買',
+                address: '千葉県千葉市美浜区豊砂1-4 コストコ幕張倉庫店', mapCode: '6 520 744*36', lat: 35.6568, lng: 140.0249,
+                parking: '好市多免費大型停車場',
+                carolTip: '台灣好市多卡通用；買肉／麵包／飲料大包裝，週日建議開門就進',
+                notes: '台灣好市多會員卡可用，買大包裝肉類麵包與飲料。',
                 tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 2, time: '11:30', title: 'ほうとう不動 東戀路店（超人氣餺飥麵）', category: '親子美食',
-                address: '山梨県南都留郡富士河口湖町船津東恋路2458', mapCode: '161 241 667*63', lat: 35.4906, lng: 138.7586,
-                parking: '店旁超大免費停車場',
-                notes: '白色雲朵造型建築超吸睛！11:30 前到免排隊；南瓜蔬菜湯頭清甜超適合分給寶寶吃。',
+                day: 2, time: '12:30', title: '富士吉田／河口湖超市採買（Ogino・MaxValu）＋順停平野の浜', category: '母嬰採買',
+                address: '山梨県南都留郡富士河口湖町船津545-3', mapCode: '161 241 620*41', lat: 35.4926, lng: 138.7605,
+                parking: '大型免費平面停車場',
+                carolTip: '幕張直達約 3h；買蔬菜／牛奶／袋裝副食品／尿布，順停平野の浜 20 分',
+                notes: '直達路線會經過山中湖，順停平野の浜 20 分拍富士山。',
                 tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 2, time: '14:00', title: '富士急樂園・湯瑪士樂園（Thomas Land）', category: '親子景點',
-                address: '山梨県富士吉田市新西原5-6-1', mapCode: '161 215 113*28', lat: 35.4871, lng: 138.7805,
-                parking: '第一停車場（收費，離湯瑪士園區入口近）',
-                notes: '免費入園可單買湯瑪士設施券！園內育嬰室有獨立哺乳間、70°C 調乳熱水與微波爐。',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              },
-              {
-                day: 2, time: '17:00', title: '回飯店室內溫水泳池戲水＆溫泉放鬆', category: '住宿休息',
-                address: '山梨県南都留郡富士河口湖町浅川1165-1', mapCode: '161 302 254*12', lat: 35.5122, lng: 138.7745,
-                parking: '飯店免費停車場',
-                notes: '記得幫寶寶穿上防水游泳尿布，游完泳直接在飯店洗烘衣機洗好泳衣超方便。',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              },
-              {
-                day: 3, time: '09:30', title: '富士野生動物園 Fuji Safari Park', category: '親子景點',
-                address: '静岡県裾野市須山字藤原2255-27', mapCode: '50 383 688*41', lat: 35.2588, lng: 138.8075,
-                parking: '園區免費停車場，也可直接開租來的車進猛獸區！',
-                notes: '自駕直接開進動物區寶寶完全不怕風吹日曬！另外可去互動牧場餵小馬與水豚。',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              },
-              {
-                day: 3, time: '13:30', title: '時之栖／御殿場高原 親子景觀午餐', category: '親子美食',
-                address: '静岡県御殿場市神山719', mapCode: '50 245 771*82', lat: 35.2494, lng: 138.9183,
-                parking: '大片免費平面停車場',
-                notes: '腹地寬廣好跑跳，餐廳提供兒童椅、兒童餐與乾淨育嬰室。',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              },
-              {
-                day: 3, time: '15:30', title: '入住御殿場溫泉渡假飯店（富士景觀房）', category: '住宿休息',
-                address: '静岡県御殿場市深沢1312', mapCode: '50 403 335*44', lat: 35.3075, lng: 138.9612,
-                parking: '飯店免費停車場（離 Outlet 只要 3 分鐘）',
-                notes: '位置超近御殿場 Outlet，隔天一早退房直接開門衝戰利品！',
+                day: 2, time: '14:00', title: 'VACILANDO（富士ヶ嶺）一棟貸し別荘入住・午睡＆別墅 BBQ', category: '住宿休息',
+                address: '山梨県南都留郡富士河口湖町富士ヶ嶺1110-78', mapCode: '161 063 412*55', lat: 35.4295, lng: 138.6062,
+                parking: '別墅專屬免費停車位',
+                carolTip: '10:00 起即可入住！下午在別墅安頓、午睡與準備 BBQ',
+                notes: '3 房 120㎡ 附廚房與 BBQ 設備。',
                 tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               }
             ]
           },
           {
-            id: 'plan_fuji_b',
+            id: 'plan_d2_sakura',
             code: 'Plan B',
-            title: '🌧️ 雨天／起霧親子室內備案',
-            badge: '全室內推車免淋雨',
+            title: '🌸 繞行南足柄賞春めき桜（晴天滿開限定）',
+            badge: '花況好＋晴天切換',
             colorTag: '#7FA68A',
-            days: [2, 3],
-            downstreamPath: 'Day 2 音樂盒之森＋BELL 商場＋飯店泳池 → Day 3 LaLaport 沼津阿卡將 → 御殿場',
-            summary: '下雨或大霧看不到富士山時秒切換！全程室內景點、大型商場育嬰室與飯店溫水泳池，爸媽小孩都輕鬆。',
+            days: [2],
+            downstreamPath: '好市多幕張 → 南足柄春木径・幸せ道賞早櫻（45–60 分）→ 富士超市 → 16:30 抵 VACILANDO',
+            summary: '出發前確認南足柄「春めき桜」滿開且晴天時切換！總車程約 4 小時，停 45–60 分鐘賞早櫻後經御殿場／山中湖前往別墅。',
             updatedAt: ts,
             items: [
               {
-                day: 2, time: '09:30', title: '河口湖音樂盒之森美術館（室內音樂廳＆童話莊園）', category: '親子景點',
-                address: '山梨県南都留郡富士河口湖町河口3077-20', mapCode: '161 332 456*81', lat: 35.5218, lng: 138.7652,
-                parking: '免費大型停車場',
-                notes: '室內大型自動演奏管風琴＋沙畫表演，下雨撐傘短距離移動即可，有尿布台與乾淨洗手間。',
-                tags: { nursingRoom: true, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              },
-              {
-                day: 2, time: '12:00', title: '甲州ほうとう小作 河口湖店（榻榻米避雨吃熱湯）', category: '親子美食',
-                address: '山梨県南都留郡富士河口湖町船津1638-1', mapCode: '161 242 548*40', lat: 35.4959, lng: 138.7615,
-                parking: '店前免費平面停車場',
-                notes: '寬敞榻榻米區讓寶寶脫鞋放風，熱呼呼南瓜餺飥麵超暖胃！',
+                day: 2, time: '09:30', title: '好市多幕張倉庫店（快買 BBQ 食材後即刻出發）', category: '母嬰採買',
+                address: '千葉県千葉市美浜区豊砂1-4 コストコ幕張倉庫店', mapCode: '6 520 744*36', lat: 35.6568, lng: 140.0249,
+                parking: '好市多免費大型停車場',
+                carolTip: '若決定繞南足柄，建議 Day 1 傍晚先逛完或 10:00 準時快買',
+                notes: '幕張→南足柄車程約 2h–2h20m，提早出發較不趕。',
                 tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 2, time: '14:30', title: '河口湖 BELL 購物中心＋OGINO 超市買草莓', category: '母嬰採買',
-                address: '山梨県南都留郡富士河口湖町船津2986', mapCode: '161 241 885*66', lat: 35.4932, lng: 138.7589,
-                parking: '免費大型停車場',
-                notes: '全室內採買藥妝、童裝與日本草莓，2F 設有育嬰室與調乳熱水。',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+                day: 2, time: '13:00', title: '南足柄・春木径・幸せ道／一ノ堰ハラネ（春めき桜賞花 45–60 分）', category: '親子景點',
+                address: '神奈川県南足柄市怒田・狩川沿い（春木径・幸せ道）', mapCode: '57 260 510*15', lat: 35.3186, lng: 139.1045,
+                parking: '賞櫻期間臨時停車場',
+                carolTip: '3 月中下旬早開春めき櫻！停留 45–60 分，往 VACILANDO 再開約 1h50m',
+                notes: '河岸一整排粉紅早開春めき桜！拍完照走御殿場→山中湖→富士吉田路線前往別墅。',
+                tags: { nursingRoom: false, hotWater70: false, diaperTable: false, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 2, time: '16:30', title: '提早回飯店玩室內溫水泳池＆貸切溫泉', category: '住宿休息',
-                address: '山梨県南都留郡富士河口湖町浅川1165-1', mapCode: '161 302 254*12', lat: 35.5122, lng: 138.7745,
-                parking: '飯店免費停車場',
-                notes: '雨天最棒的享受就是直接在溫暖室內泳池戲水＋泡貸切風呂！',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              },
-              {
-                day: 3, time: '10:00', title: 'LaLaport 沼津＆3F 阿卡將本舖（全室內親子天堂）', category: '母嬰採買',
-                address: '静岡県沼津市東椎路字東荒301-3', mapCode: '50 021 384*12', lat: 35.1157, lng: 138.8394,
-                parking: '商場大型立體免費／折抵停車場（下雨不淋濕）',
-                notes: '頂級五星育嬰室＋阿卡將本舖＋室內兒童遊戲區，吃逛買一次搞定！',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              },
-              {
-                day: 3, time: '16:00', title: '入住御殿場溫泉渡假飯店（泡木之花之湯）', category: '住宿休息',
-                address: '静岡県御殿場市深沢1312', mapCode: '50 403 335*44', lat: 35.3075, lng: 138.9612,
-                parking: '飯店免費停車場',
-                notes: '輕鬆入住休息，準備隔天採買或看放晴後的富士山！',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              }
-            ]
-          },
-          {
-            id: 'plan_fuji_c',
-            code: 'Plan C',
-            title: '🐄 朝霧高原牧場＆箱根海賊船慢遊',
-            badge: '大自然放電・避人潮',
-            colorTag: '#D4A359',
-            days: [2, 3],
-            downstreamPath: 'Day 2 朝霧高原馬飼野牧場＋白絲瀑布 → Day 3 箱根蘆之湖海賊船 → 御殿場',
-            summary: '避開熱門遊樂園排隊潮！去朝霧高原超大草皮餵牛羊、吃超濃鮮奶霜淇淋，隔天順遊箱根搭海賊船。',
-            updatedAt: ts,
-            items: [
-              {
-                day: 2, time: '09:30', title: '朝霧高原・馬飼野牧場（餵小羊＆濃郁鮮奶霜淇淋）', category: '親子景點',
-                address: '静岡県富士宮市内野1327-1', mapCode: '161 012 442*71', lat: 35.3519, lng: 138.5892,
-                parking: '免費大型平面停車場',
-                notes: '草皮無敵寬闊看超大富士山！有哺乳室、兒童廁所與超好推車的牧場步道。',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              },
-              {
-                day: 2, time: '13:30', title: '朝霧高原道之驛（當地鮮奶冰淇淋＆午餐）', category: '親子美食',
-                address: '静岡県富士宮市根原字宝山492-14', mapCode: '161 161 522*14', lat: 35.4178, lng: 138.5877,
-                parking: '道之驛免費平面停車場',
-                notes: '自駕休息超方便，餐廳有兒童椅與超乾淨的多功能尿布台廁所。',
-                tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              },
-              {
-                day: 2, time: '16:00', title: '回河口湖飯店泡貸切溫泉＆室內泳池', category: '住宿休息',
-                address: '山梨県南都留郡富士河口湖町浅川1165-1', mapCode: '161 302 254*12', lat: 35.5122, lng: 138.7745,
-                parking: '飯店免費停車場',
-                notes: '放電一整天回飯店吃晚餐放鬆！',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              },
-              {
-                day: 3, time: '10:00', title: '箱根蘆之湖海賊船（桃源台港 ↔ 元箱根港）', category: '親子景點',
-                address: '神奈川県足柄下郡箱根町元箱根164', mapCode: '57 254 441*30', lat: 35.2377, lng: 138.9935,
-                parking: '桃源台港大型停車場',
-                notes: '小朋友看到超帥海賊船會超興奮！船艙內推車可直接推進去。',
-                tags: { nursingRoom: true, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              },
-              {
-                day: 3, time: '15:30', title: '入住御殿場溫泉渡假飯店（富士景觀房）', category: '住宿休息',
-                address: '静岡県御殿場市深沢1312', mapCode: '50 403 335*44', lat: 35.3075, lng: 138.9612,
-                parking: '飯店免費停車場',
-                notes: '從箱根開過來只要 25 分鐘超順路！',
+                day: 2, time: '16:00', title: '富士吉田／河口湖超市（Ogino）補生鮮 → 16:30 入住 VACILANDO', category: '住宿休息',
+                address: '山梨県南都留郡富士河口湖町富士ヶ嶺1110-78', mapCode: '161 063 412*55', lat: 35.4295, lng: 138.6062,
+                parking: '別墅專屬免費停車位',
+                carolTip: '約 16:30 抵達別墅，晚餐直接用好市多＋超市食材輕鬆煮',
+                notes: '抵達別墅已近傍晚，建議晚餐做簡易鍋物或快煎牛排。',
                 tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               }
             ]
@@ -1598,156 +1930,117 @@ export function createDemoRoutePlanner(ts = nowIso()) {
         ]
       },
       {
-        id: 'branch_final_days',
-        afterDay: 3,
-        targetDays: [4, 5],
-        decisionTitle: 'Day 3 結束後・採買衝刺 vs 湖畔慢活分岔點',
-        decisionSubtitle: '決定後兩天要大逛 Outlet、山中湖遊船放風，或溫泉慢旅早返羽田',
-        selectedPlanId: 'plan_end_a',
+        id: 'branch_yokohama_sakura',
+        afterDay: 4,
+        targetDays: [5, 7],
+        decisionTitle: 'Day 5 & Day 7 橫濱／御殿場賞櫻彈性決策',
+        decisionSubtitle: '依 2027 實際花期進度切換：標準版 vs. 花期偏早加碼御殿場秩父宮枝垂櫻＋3/26 根岸滿開再訪',
+        selectedPlanId: 'plan_yk_standard',
         updatedAt: ts,
         deleted: false,
         plans: [
           {
-            id: 'plan_end_a',
+            id: 'plan_yk_standard',
             code: 'Plan A',
-            title: '🛍️ 御殿場 Outlet＋忍野八海經典線',
-            badge: '採買＋經典必去',
+            title: '🎡 標準版：3/24 根岸先看＋3/26 橫濱逛街＆新港摩天輪櫻花',
+            badge: '目前主線',
             colorTag: '#E8927C',
-            days: [4, 5],
-            downstreamPath: 'Day 4 御殿場 Outlet＋山中湖白鳥濱 → Day 5 忍野八海＋足柄 SA → 羽田還車',
-            summary: '一早開門逛御殿場 Premium Outlets，傍晚看天鵝夕陽，Day 5 順遊忍野八海再從容返台。',
+            days: [5, 7],
+            downstreamPath: 'Day 5 木頭美術館→根岸森林公園→OMO5還車 ｜ Day 7 橫濱購物→17:50 新港パーク摩天輪櫻花',
+            summary: 'Day 5 先去根岸森林公園看花況，Day 7 依花況彈性決定是否再訪根岸，傍晚準時赴新港パーク拍黃金時刻摩天輪櫻花。',
             updatedAt: ts,
             items: [
               {
-                day: 4, time: '10:00', title: '御殿場 Premium Outlets（夫妻輪流逛＋兒童遊戲區）', category: '逛街採買',
-                address: '静岡県御殿場市深沢1312', mapCode: '50 403 275*17', lat: 35.3073, lng: 138.9628,
-                parking: '場內超大免費停車場（建議停 P4 或 Hill Side）',
-                notes: 'Hill Side 區有超新育嬰室、70°C 調乳機、兒童小樂園與富士山景！服務台可免費借推車。',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+                day: 5, time: '09:00', title: '山中湖早晨湖邊散步 → 10:30 退房出發', category: '親子景點',
+                address: '山梨県南都留郡山中湖村平野', mapCode: '161 134 260*55', lat: 35.4242, lng: 138.9025,
+                parking: '湖畔免費停車', carolTip: '10:30 出發開 30 分就到木頭美術館',
+                notes: '清晨散步看逆富士。', tags: { nursingRoom: false, hotWater70: false, diaperTable: false, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 4, time: '12:30', title: 'ITADAKI TERRACE 美食廣場（看富士山吃飯）', category: '親子美食',
-                address: '御殿場 Premium Outlets Hill Side 區域', mapCode: '50 403 275*17', lat: 35.3082, lng: 138.9648,
-                parking: 'Outlet 免費停車場',
-                notes: '設有專屬親子矮桌區、大量兒童餐椅、洗手台與旁邊就是育嬰室。',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+                day: 5, time: '11:00', title: '富士山木のおもちゃ美術館（御殿場・富士山樹空の森內）', category: '親子景點',
+                address: '静岡県御殿場市印野1388-1', mapCode: '50 385 740*11', lat: 35.3183, lng: 138.8622,
+                parking: '樹空の森免費停車場', businessHours: '10:00–16:00（15:30 最後入館）', closedDays: '每週二休館（今日週三營業）',
+                carolTip: 'Asoview 先買票（Elio 需票、Milo 免費），15:30 最後入館',
+                notes: '平日可再入館，全木質親子天堂。', tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 4, time: '16:00', title: '山中湖白鳥濱（餵天鵝＆看夕陽富士山）', category: '親子景點',
-                address: '山梨県南都留郡山中湖村平野', mapCode: '161 131 446*33', lat: 35.4243, lng: 138.8986,
-                parking: '湖畔免費停車空地',
-                notes: '小朋友超愛看大白鳥！湖邊風大，下車前記得幫寶寶套上防風外套與帽子。',
-                tags: { nursingRoom: false, hotWater70: false, diaperTable: false, cleanToilet: true, strollerFriendly: true }
+                day: 5, time: '14:15', title: '橫濱・根岸森林公園賞櫻（染井吉野櫻先看花況）', category: '親子景點',
+                address: '神奈川県横浜市中区根岸台1-3', mapCode: '8 587 424*28', lat: 35.4241, lng: 139.6356,
+                parking: '公園收費停車場', aiStatus: 'warn', carolTip: '美術館開過來約 1h15m；若未滿開 3/26 搭計程車再來',
+                notes: '先看五分開與草皮放電。', tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 5, time: '09:30', title: '忍野八海輕鬆散步＆買富士山伴手禮', category: '親子景點',
-                address: '山梨県南都留郡忍野村忍草', mapCode: '161 163 724*58', lat: 35.4601, lng: 138.8329,
-                parking: '周邊收費停車場（約 ¥300/次）',
-                notes: '早上人潮較少、泉水清澈見底可以看到大鯉魚；小橋略窄推車慢行即可。',
-                tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: false }
+                day: 5, time: '16:45', title: 'OMO5 横浜馬車道下行李入住 → 橫濱門市異地還車', category: '自駕交通',
+                address: '神奈川県横浜市中区北仲通5-57-2', mapCode: '8 647 851*44', lat: 35.4508, lng: 139.6365,
+                parking: '飯店無專用停車場（先下行李再去還車）', carolTip: 'OMO5 無停車場！先下行李再開去還車',
+                notes: '還車後 3 天改電車與計程車移動。', tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 5, time: '12:00', title: '足柄休息站（EXPASA 足柄 上行）午餐＆最後補貨', category: '休息補給',
-                address: '静岡県駿東郡小山町桑木603-18', mapCode: '50 498 511*22', lat: 35.3257, lng: 138.9834,
-                parking: '高速休息站免費大停車場',
-                notes: '返程往羽田必停！設備新穎，有獨立哺乳室、70°C 熱水與小小孩放風區。',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+                day: 7, time: '10:00', title: '橫濱賞櫻彈性時段（根岸森林公園滿開備案／港未來散步）', category: '親子景點',
+                address: '神奈川県横浜市中区根岸台1-3', mapCode: '', lat: 35.4241, lng: 139.6356,
+                parking: 'OMO5 搭計程車約 15 分', carolTip: '3/26 較接近滿開，搭計程車 15 分最省力',
+                notes: '依 3/24 花況決定是否再訪根岸森林公園。', tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 5, time: '14:45', title: '加滿 Regular 油還車 → 羽田 T3 報到搭機', category: '自駕交通',
-                address: '羽田機場租車還車點 → 第三航廈', mapCode: '3 116 584*55', lat: 35.5446, lng: 139.7671,
-                parking: '還車門市免費接駁車直達 T3 出境層',
-                notes: '保留最後一次加油收據給門市確認；T3 4F 有哺乳室與尿布台，起飛前先換好尿布！',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+                day: 7, time: '13:30', title: '橫濱自由購物＆汽車道・さくら通り空中步道賞櫻', category: '百貨購物',
+                address: '神奈川県横浜市中区新港・桜木町', mapCode: '', lat: 35.4529, lng: 139.6347,
+                parking: 'OMO5 步行至櫻木町站 8 分', carolTip: '空中步道俯瞰櫻花並木＋摩天輪＋日本丸',
+                notes: '最後採買日＋整理行李。', tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+              },
+              {
+                day: 7, time: '17:00', title: 'カップヌードルミュージアムパーク（新港パーク・櫻花＋摩天輪黃金時刻）', category: '親子景點',
+                address: '神奈川県横浜市中区新港2-7（35.456411, 139.637854）', mapCode: '', lat: 35.456411, lng: 139.637854,
+                parking: '步行至櫻木町站 8 分接路線 A', carolTip: 'Carol 指定必拍點！17:50 日落拍夕陽＋櫻花＋摩天輪點燈',
+                notes: '隔水正對コスモクロック21摩天輪。', tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               }
             ]
           },
           {
-            id: 'plan_end_b',
+            id: 'plan_yk_earlybloom',
             code: 'Plan B',
-            title: '🦢 山中湖慢活放電＋羽田從容返台線',
-            badge: '小孩放電・不趕車',
-            colorTag: '#7FA68A',
-            days: [4, 5],
-            downstreamPath: 'Day 4 山中湖白鳥號遊船＋花之都公園 → Day 5 提早還車逛羽田江戶小路',
-            summary: '適合小孩體力滿滿或想放慢腳步！搭超可愛白鳥號遊船看富士山，Day 5 睡飽直奔羽田吃飯免塞車。',
+            title: '🌸 滿開加碼版：Day 5 御殿場枝垂櫻＋Day 7 根岸滿開專場',
+            badge: '花期偏早／3/26 衝滿開',
+            colorTag: '#A882A6',
+            days: [5, 7],
+            downstreamPath: 'Day 5 木頭美術館→加碼御殿場秩父宮記念公園枝垂櫻→OMO5還車 ｜ Day 7 上午計程車直衝根岸滿開→新港摩天輪櫻花',
+            summary: '若 2027 花期偏早，Day 5 順路多收御殿場秩父宮記念公園枝垂櫻（免趕橫濱停車），把根岸森林公園留到 3/26 上午搭計程車輕鬆拍滿開！',
             updatedAt: ts,
             items: [
               {
-                day: 4, time: '10:00', title: '山中湖「白鳥之湖號」觀光遊船', category: '親子景點',
-                address: '山梨県南都留郡山中湖村旭日丘506', mapCode: '161 070 434*15', lat: 35.4114, lng: 138.8672,
-                parking: '碼頭免費大型停車場',
-                notes: '船艙內有兒童專屬駕駛座與木質球池風座位，小朋友搭 25 分鐘超開心！',
-                tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+                day: 5, time: '10:30', title: '富士山木のおもちゃ美術館（御殿場・富士山樹空の森內）', category: '親子景點',
+                address: '静岡県御殿場市印野1388-1', mapCode: '50 385 740*11', lat: 35.3183, lng: 138.8622,
+                parking: '樹空の森免費停車場', carolTip: '提早半小時入館，留時間下午加碼看御殿場枝垂櫻',
+                notes: '10:00 開館，Asoview 先買票。', tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 4, time: '12:30', title: '山中湖畔森之驛＆親子午餐', category: '親子美食',
-                address: '山梨県南都留郡山中湖村旭日丘506-296', mapCode: '161 070 434*15', lat: 35.4119, lng: 138.8661,
-                parking: '免費平面停車場',
-                notes: '乾淨明亮、備有尿布台與好推車動線，買山中湖限定富士山土產。',
-                tags: { nursingRoom: true, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+                day: 5, time: '13:30', title: '【花期偏早加碼】御殿場 秩父宮記念公園（枝垂櫻名所）', category: '親子景點',
+                address: '静岡県御殿場市東田中1507-7', mapCode: '50 347 166*22', lat: 35.2913, lng: 138.9472,
+                parking: '公園專屬停車場（離木頭美術館約 15 分）', carolTip: '例年 3 月下旬～4 月上旬枝垂櫻！花期偏早時超值加碼',
+                notes: '茅草古民家配滿開枝垂櫻超有日劇感。', tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 4, time: '14:30', title: '山中湖花之都公園（超大草皮跑跳放風）', category: '親子景點',
-                address: '山梨県南都留郡山中湖村山中1650', mapCode: '161 101 236*52', lat: 35.4368, lng: 138.8473,
-                parking: '收費平面停車場（¥300）',
-                notes: '推車非常好推、還有室內全天候溫室花房，讓寶寶盡情放電上車秒睡！',
-                tags: { nursingRoom: true, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+                day: 5, time: '16:30', title: 'OMO5 横浜馬車道下行李入住 → 橫濱門市異地還車', category: '自駕交通',
+                address: '神奈川県横浜市中区北仲通5-57-2', mapCode: '8 647 851*44', lat: 35.4508, lng: 139.6365,
+                parking: '先下行李再去還車', carolTip: 'OMO5 無停車場，還車後輕鬆逛 1F LINCOS 超市',
+                notes: '直接進市區還車免塞根岸停車場。', tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 5, time: '10:30', title: 'EXPASA 足柄休息站（早午餐＋最後伴手禮）', category: '休息補給',
-                address: '静岡県駿東郡小山町桑木603-18', mapCode: '50 498 511*22', lat: 35.3257, lng: 138.9834,
-                parking: '高速休息站免費大停車場',
-                notes: '避開午後東名高速塞車潮，輕鬆餵奶換尿布。',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+                day: 7, time: '09:30', title: '橫濱・根岸森林公園滿開野餐賞櫻（計程車 15 分直達）', category: '親子景點',
+                address: '神奈川県横浜市中区根岸台1-3', mapCode: '', lat: 35.4241, lng: 139.6356,
+                parking: '由 OMO5 搭計程車 15 分，省去找停車位煩惱', carolTip: '上午 09:30 趁人少先拍滿開櫻花大草皮，在 1F LINCOS 買好野餐水果',
+                notes: '3/26 滿開機率最高！帶野餐墊讓 Elio 與 Milo 在櫻花樹下吃點心。', tags: { nursingRoom: false, hotWater70: false, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 5, time: '13:30', title: '提早還車 → 羽田 T3 江戶小路吃拉麵＋展望台看飛機', category: '自駕交通',
-                address: '羽田機場第三航廈 4F 江戶小路＆5F 展望台', mapCode: '3 116 584*55', lat: 35.5446, lng: 139.7671,
-                parking: '還車門市免費接駁車直達 T3',
-                notes: '早到機場超從容！帶小孩去 5F 看飛機起降放電，上飛機更好睡。',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              }
-            ]
-          },
-          {
-            id: 'plan_end_c',
-            code: 'Plan C',
-            title: '♨️ 橫濱麵包超人博物館＋海港輕鬆返台線',
-            badge: '幼兒必尖叫・順路往羽田',
-            colorTag: '#6E95AD',
-            days: [4, 5],
-            downstreamPath: 'Day 4 御殿場上午小逛 → 開往橫濱港未來 → Day 5 麵包超人博物館 → 羽田 25 分鐘',
-            summary: '提前一天往橫濱移動，減少回程長途拉車壓力！Day 5 上午帶寶寶衝橫濱麵包超人博物館，離羽田只要 25 分鐘。',
-            updatedAt: ts,
-            items: [
-              {
-                day: 4, time: '10:00', title: '御殿場 Premium Outlets 快閃 3 小時採買', category: '逛街採買',
-                address: '静岡県御殿場市深沢1312', mapCode: '50 403 275*17', lat: 35.3073, lng: 138.9628,
-                parking: 'Outlet 免費停車場',
-                notes: '精準採買鎖定品牌與童裝，吃完午餐出發往橫濱！',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+                day: 7, time: '14:00', title: '汽車道＆さくら通り空中步道＋港未來最後採買', category: '百貨購物',
+                address: '神奈川県横浜市中区新港・桜木町', mapCode: '', lat: 35.4529, lng: 139.6347,
+                parking: '步行／電車移動', carolTip: '順走櫻花並木與空中步道',
+                notes: '採買伴手禮與藥妝。', tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               },
               {
-                day: 4, time: '15:30', title: '橫濱紅磚倉庫＆港未來海景散步', category: '親子景點',
-                address: '神奈川県横浜市中区新港1-1', mapCode: '8 677 624*41', lat: 35.4526, lng: 139.6429,
-                parking: '周邊大型收費停車場',
-                notes: '海風舒適、推車超好推，商場內有完善育嬰室。',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              },
-              {
-                day: 5, time: '10:00', title: '橫濱麵包超人兒童博物館（1–4 歲終極天堂）', category: '親子景點',
-                address: '神奈川県横浜市西区みなとみらい6-2-9', mapCode: '8 737 224*55', lat: 35.4646, lng: 139.6279,
-                parking: '地下附設專屬收費停車場',
-                notes: '全室內超強育嬰室＋調乳熱水＋麵包超人烘焙坊，玩完開車 25 分鐘就到羽田還車！',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
-              },
-              {
-                day: 5, time: '14:30', title: '加滿油還車 → 羽田 T3 報到搭機', category: '自駕交通',
-                address: '羽田機場第三航廈', mapCode: '3 116 584*55', lat: 35.5446, lng: 139.7671,
-                parking: '還車接駁車直達 T3',
-                notes: '從橫濱開往羽田不塞車超輕鬆！',
-                tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
+                day: 7, time: '17:00', title: 'カップヌードルミュージアムパーク（新港パーク・櫻花＋摩天輪黃金時刻）', category: '親子景點',
+                address: '神奈川県横浜市中区新港2-7（35.456411, 139.637854）', mapCode: '', lat: 35.456411, lng: 139.637854,
+                parking: '步行至櫻木町站 8 分接路線 A', carolTip: '17:50 日落拍櫻花＋摩天輪點燈，完美收官！',
+                notes: 'Carol 指定必拍點（35.456411, 139.637854）。', tags: { nursingRoom: true, hotWater70: true, diaperTable: true, cleanToilet: true, strollerFriendly: true }
               }
             ]
           }
@@ -1903,6 +2196,7 @@ export function applyRoutePlannerToItinerary(state) {
         lng: typeof it.lng === 'number' ? it.lng : undefined,
         parking: it.parking || '',
         notes: it.notes || '',
+        carolTip: it.carolTip || '',
         aiStatus: it.aiStatus || '',
         statusReason: it.statusReason || '',
         businessHours: it.businessHours || '',
@@ -2048,8 +2342,27 @@ export function createEmptyState() {
         emergencyPhone: '',
         bookingRef: '',
         calendarEvents: {}
-      }
+      },
+      japanCharter: {
+        updatedAt: ts,
+        booked: false,
+        date: '',
+        pickupTime: '',
+        pickupLocation: '',
+        dropoffLocation: '',
+        duration: '',
+        estimatedCost: '',
+        vehicleNote: '',
+        deadlineDate: '',
+        channel: '',
+        driverName: '',
+        driverPhone: '',
+        plateNo: '',
+        notes: ''
+      },
+      dayTransportModes: {}
     },
+    preTripTodos: [],
     itinerary: [],
     mapPins: [],
     accommodation: [],
@@ -2084,6 +2397,22 @@ export function loadLocalState() {
       const demo = createDemoState();
       saveLocalState(demo);
       return demo;
+    }
+    // 若使用者先前仍在使用舊版 5 天 4 夜示範資料（schema < 6），自動升級為 2027-03-20 8 天 7 夜真實版，並完整保留金鑰與字體設定
+    if (parsed.isDemo === true && (Number(parsed.schemaVersion) || 1) < SCHEMA_VERSION) {
+      const upgraded = createDemoState();
+      if (parsed.integrations && typeof parsed.integrations === 'object') {
+        upgraded.integrations = {
+          ...upgraded.integrations,
+          ...parsed.integrations,
+          geminiModel: normalizeGeminiModelName(parsed.integrations.geminiModel)
+        };
+      }
+      if (parsed.preferences && typeof parsed.preferences === 'object') {
+        upgraded.preferences = { ...upgraded.preferences, ...parsed.preferences };
+      }
+      saveLocalState(upgraded);
+      return upgraded;
     }
     return normalizeState(parsed);
   } catch (err) {
@@ -2136,9 +2465,17 @@ export function normalizeState(raw) {
       ...fallback.tripInfo.carRental,
       ...(raw.tripInfo?.carRental || {}),
       calendarEvents: { ...(raw.tripInfo?.carRental?.calendarEvents || {}) }
-    }
+    },
+    japanCharter: {
+      ...fallback.tripInfo.japanCharter,
+      ...(raw.tripInfo?.japanCharter || {})
+    },
+    dayTransportModes:
+      raw.tripInfo?.dayTransportModes && typeof raw.tripInfo.dayTransportModes === 'object'
+        ? { ...raw.tripInfo.dayTransportModes }
+        : {}
   };
-  for (const key of ['itinerary', 'mapPins', 'accommodation', 'restaurants', 'shoppingPlaces', 'shoppingList', 'packingList']) {
+  for (const key of ['preTripTodos', 'itinerary', 'mapPins', 'accommodation', 'restaurants', 'shoppingPlaces', 'shoppingList', 'packingList']) {
     if (!Array.isArray(s[key])) s[key] = [];
   }
   s.accommodation = s.accommodation.map((h) => ({
@@ -2241,7 +2578,8 @@ export function mergeStatesLWW(localState, remoteState) {
     flightSearch: pickNewer(local.tripInfo.flightSearch, remote.tripInfo.flightSearch),
     flights: pickNewer(local.tripInfo.flights, remote.tripInfo.flights),
     airportTransfer: pickNewer(local.tripInfo.airportTransfer, remote.tripInfo.airportTransfer),
-    carRental: pickNewer(local.tripInfo.carRental, remote.tripInfo.carRental)
+    carRental: pickNewer(local.tripInfo.carRental, remote.tripInfo.carRental),
+    japanCharter: pickNewer(local.tripInfo.japanCharter, remote.tripInfo.japanCharter)
   };
 
   const dismissedSet = new Set([
@@ -2272,6 +2610,7 @@ export function mergeStatesLWW(localState, remoteState) {
     updatedAt: newerTop.updatedAt || nowIso(),
     exchangeRate: newerTop.exchangeRate ?? local.exchangeRate,
     tripInfo: mergedTripInfo,
+    preTripTodos: mergeArrayLWW(local.preTripTodos, remote.preTripTodos),
     itinerary: mergeArrayLWW(local.itinerary, remote.itinerary),
     mapPins: mergeArrayLWW(local.mapPins, remote.mapPins),
     accommodation: mergeArrayLWW(local.accommodation, remote.accommodation),

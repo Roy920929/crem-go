@@ -3,7 +3,7 @@
  * 快取完整 App Shell（含 ./icon.png），確保富士山山區、地下室或離線時仍可秒開查行程與 MapCode
  */
 
-const CACHE_NAME = 'crem-go-cache-v9';
+const CACHE_NAME = 'crem-go-cache-v10';
 
 const APP_SHELL_ASSETS = [
   './',
